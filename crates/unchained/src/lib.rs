@@ -1,3 +1,32 @@
+const K: u32 = 4;
+const TAG_COUNT: usize = 1820;
+
+/// All `u16` with 4 bits set, ascending, computed at compile time.
+pub static TAGS_K4: [u16; TAG_COUNT] = generate_tags_k4();
+
+const fn generate_tags_k4() -> [u16; TAG_COUNT] {
+    let mut result = [0u16; TAG_COUNT];
+    let mut candidate: u16 = 0;
+    let mut i = 0;
+    loop {
+        if candidate.count_ones() == K {
+            result[i] = candidate;
+            i += 1;
+        }
+        if candidate == u16::MAX {
+            break;
+        }
+        candidate += 1;
+    }
+    assert!(i == TAG_COUNT, "TAG_COUNT must equal C(16,K)");
+    result
+}
+
+/// Returns all `u16` with `k` bits set, ascending.
+///
+/// # Panics
+///
+/// If `k > 16`.
 pub fn generate_tags(k: u32) -> Vec<u16> {
     assert!(k <= u16::BITS, "k must be <= 16 got {k}");
     (0u16..=u16::MAX).filter(|i| i.count_ones() == k).collect()
@@ -8,6 +37,11 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn tags_k4_matches_generate_tags() {
+        assert_eq!(TAGS_K4.as_slice(), generate_tags(K));
+    }
 
     #[test]
     #[should_panic(expected = "k must be <= 16 got 17")]
@@ -40,8 +74,6 @@ mod tests {
                 invalid.is_empty(),
                 "k={k}: tags without exactly k bits set {invalid:?}"
             );
-            // todo if callers rely on sorted tags, assert result.windows(2).all(|w| w[0] < w[1])
-            // instead, which also covers uniqueness
             let mut seen: HashSet<u16> = HashSet::new();
             let dups: Vec<u16> = result
                 .iter()
