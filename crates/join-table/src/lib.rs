@@ -3,8 +3,21 @@
 /// A row number is a key's position in the `keys` slice it was passed in.
 pub trait JoinTable {
     /// Builds the table from `keys`, which may contain duplicates.
+    ///
+    /// # Panics
+    ///
+    /// If there are more than `u32::MAX` keys.
     fn build(keys: &[u64]) -> Self;
 
-    /// Appends a `(probe row, build row)` pair to `out` for every match, in no particular order.
-    fn probe(&self, keys: &[u64], out: &mut Vec<(u32, u32)>);
+    /// Replaces the contents of `out` with every [`Match`], in no particular order.
+    ///
+    /// Reuse `out` between calls to avoid allocating.
+    fn probe(&self, keys: &[u64], out: &mut Vec<Match>);
+}
+
+/// A probe row and a build row with the same key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Match {
+    pub probe_row: u32,
+    pub build_row: u32,
 }
