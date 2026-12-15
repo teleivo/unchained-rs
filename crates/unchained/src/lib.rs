@@ -1,15 +1,39 @@
-const K: u32 = 4;
-const TAG_COUNT: usize = 1820;
+const TAG_BITS_SET: u32 = 4;
+const TAG_COUNT: usize = 1 << 11;
+const TAG_COUNT_UNIQUE: usize = 1820;
+const TAG_PADDING_STRIDE: usize = 8;
+
+/// Bloom filter tags with 4 of 16 bits set, indexed by 11 hash bits.
+///
+/// All 1820 unique tags, then every 8th one again to fill 2048 slots. The paper pads with random
+/// tags; an even spread gives about the same false-positive rate without a PRNG.
+pub static TAGS: [u16; TAG_COUNT] = tags_padded();
 
 /// All `u16` with 4 bits set, ascending, computed at compile time.
-pub static TAGS_K4: [u16; TAG_COUNT] = generate_tags_k4();
+static TAGS_UNIQUE: [u16; TAG_COUNT_UNIQUE] = tags_unique();
 
-const fn generate_tags_k4() -> [u16; TAG_COUNT] {
+const fn tags_padded() -> [u16; TAG_COUNT] {
     let mut result = [0u16; TAG_COUNT];
+    let mut i = 0;
+    while i < TAG_COUNT_UNIQUE {
+        result[i] = TAGS_UNIQUE[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while i < TAG_COUNT {
+        result[i] = TAGS_UNIQUE[j];
+        i += 1;
+        j += TAG_PADDING_STRIDE;
+    }
+    result
+}
+
+const fn tags_unique() -> [u16; TAG_COUNT_UNIQUE] {
+    let mut result = [0u16; TAG_COUNT_UNIQUE];
     let mut candidate: u16 = 0;
     let mut i = 0;
     loop {
-        if candidate.count_ones() == K {
+        if candidate.count_ones() == TAG_BITS_SET {
             result[i] = candidate;
             i += 1;
         }
@@ -18,7 +42,10 @@ const fn generate_tags_k4() -> [u16; TAG_COUNT] {
         }
         candidate += 1;
     }
-    assert!(i == TAG_COUNT, "TAG_COUNT must equal C(16,K)");
+    assert!(
+        i == TAG_COUNT_UNIQUE,
+        "TAG_COUNT_UNIQUE must equal C(16,TAG_BITS_SET)"
+    );
     result
 }
 
@@ -39,8 +66,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tags_k4_matches_generate_tags() {
-        assert_eq!(TAGS_K4.as_slice(), generate_tags(K));
+    fn pads_unique_tags_to_2048() {
+        let result = &TAGS;
+        assert_eq!(TAGS_UNIQUE.as_slice(), &result[..TAG_COUNT_UNIQUE]);
+        let dups = duplicates(&result[TAG_COUNT_UNIQUE..]);
+        assert!(
+            dups.is_empty(),
+            "duplicate tags in remaining elements {dups:?}"
+        );
+        let invalid: Vec<u16> = result[TAG_COUNT_UNIQUE..]
+            .iter()
+            .copied()
+            .filter(|i| !TAGS_UNIQUE.contains(i))
+            .collect();
+        assert!(
+            invalid.is_empty(),
+            "extra tags are not tags from the 1820 base {invalid:?}"
+        );
+    }
+
+    fn duplicates(tags: &[u16]) -> Vec<u16> {
+        let mut seen: HashSet<u16> = HashSet::new();
+        tags.iter().copied().filter(|n| !seen.insert(*n)).collect()
+    }
+
+    #[test]
+    fn unique_tags_match_generate_tags() {
+        assert_eq!(TAGS_UNIQUE.as_slice(), generate_tags(TAG_BITS_SET));
     }
 
     #[test]
@@ -65,21 +117,12 @@ mod tests {
         // Together this proves the result is exactly all u16 with k bits set.
         for (k, &count) in (0u32..).zip(&expected_counts) {
             let result = generate_tags(k);
-            let invalid: Vec<u16> = result
-                .iter()
-                .copied()
-                .filter(|n| n.count_ones() != k)
-                .collect();
+            let invalid = without_k_bits(k, &result);
             assert!(
                 invalid.is_empty(),
                 "k={k}: tags without exactly k bits set {invalid:?}"
             );
-            let mut seen: HashSet<u16> = HashSet::new();
-            let dups: Vec<u16> = result
-                .iter()
-                .copied()
-                .filter(|n| !seen.insert(*n))
-                .collect();
+            let dups = duplicates(&result);
             assert!(dups.is_empty(), "k={k}: duplicate tags {dups:?}");
             assert_eq!(
                 result.len(),
@@ -87,5 +130,13 @@ mod tests {
                 "k={k}: expected C(16,{k}) = {count} tags"
             );
         }
+    }
+
+    fn without_k_bits(k: u32, result: &[u16]) -> Vec<u16> {
+        result
+            .iter()
+            .copied()
+            .filter(|n| n.count_ones() != k)
+            .collect()
     }
 }
