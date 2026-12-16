@@ -5,3 +5,6 @@ edition = "2024"
 
 [dependencies]
 join-table = { version = "0.1.0", path = "../join-table" }
+
+[dev-dependencies]
+datagen = { path = "../datagen" }
