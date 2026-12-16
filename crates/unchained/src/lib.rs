@@ -3,6 +3,8 @@ const TAG_COUNT: usize = 1 << 11;
 const TAG_COUNT_UNIQUE: usize = 1820;
 const TAG_PADDING_STRIDE: usize = 8;
 
+mod hash;
+
 /// Bloom filter tags with 4 of 16 bits set, indexed by 11 hash bits.
 ///
 /// All 1820 unique tags, then every 8th one again to fill 2048 slots. The paper pads with random
