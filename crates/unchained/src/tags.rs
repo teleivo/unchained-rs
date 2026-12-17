@@ -1,7 +1,25 @@
 const TAG_BITS_SET: u32 = 4;
-const TAG_COUNT: usize = 1 << 11;
+pub(crate) const TAG_INDEX_BITS: u32 = 11;
+const TAG_COUNT: usize = 1 << TAG_INDEX_BITS;
 const TAG_COUNT_UNIQUE: usize = 1820;
 const TAG_PADDING_STRIDE: usize = 8;
+
+/// Returns the index into [`TAGS`] for `hash`: the upper 11 of its lower 32 bits.
+pub(crate) fn tag_index(hash: u64) -> usize {
+    ((hash as u32) >> (32 - TAG_INDEX_BITS)) as usize
+}
+
+/// Returns the Bloom filter tag for `hash`.
+pub(crate) fn tag(hash: u64) -> u16 {
+    TAGS[tag_index(hash)]
+}
+
+/// Returns whether `filter` has every bit of the tag of `hash` set, see Figure 6 in the paper.
+///
+/// `false` means no hash with this tag was added. `true` means one may have been.
+pub(crate) fn could_contain(filter: u16, hash: u64) -> bool {
+    (tag(hash) & !filter) == 0
+}
 
 /// Bloom filter tags with 4 of 16 bits set, indexed by 11 hash bits.
 ///
@@ -62,6 +80,8 @@ pub fn generate_tags(k: u32) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+
+    use crate::hash::hash64;
 
     use super::*;
 
@@ -138,5 +158,67 @@ mod tests {
             .copied()
             .filter(|n| n.count_ones() != k)
             .collect()
+    }
+
+    #[test]
+    fn empty_filter_contains_nothing() {
+        assert_eq!(
+            (0..100_000u64)
+                .map(hash64)
+                .position(|h| could_contain(0, h)),
+            None,
+            "left is the first key whose hash an empty filter contains"
+        );
+    }
+
+    #[test]
+    fn filter_of_one_hash_contains_it() {
+        assert_eq!(
+            (0..100_000u64)
+                .map(hash64)
+                .position(|h| !could_contain(tag(h), h)),
+            None,
+            "left is the first key whose hash a filter of its own tag does not contain"
+        );
+    }
+
+    #[test]
+    fn filter_contains_every_hash_added() {
+        let hashes = (0..100_000u64).map(hash64).collect::<Vec<u64>>();
+        let mut pairs = hashes.chunks(4).flat_map(|chunk| {
+            let filter = chunk.iter().fold(0u16, |acc, &h| acc | tag(h));
+            chunk.iter().map(move |&h| (h, filter))
+        });
+
+        // todo swap order in above iterators so they align with could_contain signature, also align
+        // arg names
+        assert_eq!(
+            pairs.position(|(h, filter)| !could_contain(filter, h)),
+            None,
+            "left is the first key whose hash the filter of its 4-hash chunk does not contain"
+        );
+    }
+
+    #[test]
+    fn filter_missing_one_tag_bit_does_not_contain() {
+        assert_eq!(
+            (0..100_000u64)
+                .map(hash64)
+                .flat_map(|h| {
+                    let tag = tag(h);
+                    let mut missing_filters = Vec::with_capacity(TAG_BITS_SET as usize);
+                    let mut rest = tag;
+                    while rest > 0 {
+                        let bit = 1 << rest.trailing_zeros();
+                        let missing = tag ^ bit;
+                        rest ^= bit;
+                        missing_filters.push(missing);
+                    }
+                    missing_filters.into_iter().map(move |f| (h, f))
+                })
+                .position(|(h, filter)| could_contain(filter, h)),
+            None,
+            "left / TAG_BITS_SET is the first key accepted by a filter missing one of its tag bits"
+        );
     }
 }

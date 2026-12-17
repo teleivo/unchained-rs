@@ -1,12 +1,13 @@
 use std::arch::x86_64::_mm_crc32_u64;
 
-/// Hashes a 64-bit key using two CRC32 instructions and a multiplication, see Figure 8 in the paper.
+/// Hashes a 64-bit key using two CRC32 instructions and a multiplication, see Figure 8 in the
+/// paper.
 ///
 /// The upper bits select the directory slot, the upper 11 of the lower 32 bits select the Bloom
 /// filter tag.
 pub(crate) fn hash64(key: u64) -> u64 {
-    // Arbitrary but different, the paper gives no values. SEED1 is the usual CRC32 start value, SEED2
-    // is the one used in https://github.com/TimoKersten/db-engine-paradigms.
+    // Arbitrary but different, the paper gives no values. SEED1 is the usual CRC32 start value,
+    // SEED2 is the one used in https://github.com/TimoKersten/db-engine-paradigms.
     const SEED1: u32 = 0xFFFF_FFFF;
     const SEED2: u32 = 0x04C1_1DB7;
     const K: u64 = 0x2545F4914F6CDD1D; // mixing constant
@@ -25,6 +26,8 @@ pub(crate) fn hash64(key: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+
+    use crate::tags::TAG_INDEX_BITS;
 
     use super::*;
 
@@ -63,10 +66,10 @@ mod tests {
 
     #[test]
     fn sequential_keys_spread_over_tags() {
-        let mut tags = [0usize; 1 << 11];
+        let mut tags = [0usize; 1 << TAG_INDEX_BITS];
         (0..100_000u64)
             .map(hash64)
-            .map(|h| (h as u32) >> 21)
+            .map(|h| (h as u32) >> (32 - TAG_INDEX_BITS))
             .for_each(|tag| tags[tag as usize] += 1);
         assert_eq!(
             tags.iter().position(|count| *count == 0),
