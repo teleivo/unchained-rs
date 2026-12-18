@@ -27,7 +27,7 @@ pub(crate) fn hash64(key: u64) -> u64 {
 mod tests {
     use std::collections::HashSet;
 
-    use crate::tags::TAG_INDEX_BITS;
+    use crate::tags::{TAG_INDEX_BITS, tag_index};
 
     use super::*;
 
@@ -69,8 +69,8 @@ mod tests {
         let mut tags = [0usize; 1 << TAG_INDEX_BITS];
         (0..100_000u64)
             .map(hash64)
-            .map(|h| (h as u32) >> (32 - TAG_INDEX_BITS))
-            .for_each(|tag| tags[tag as usize] += 1);
+            .map(tag_index)
+            .for_each(|index| tags[index] += 1);
         assert_eq!(
             tags.iter().position(|count| *count == 0),
             None,
