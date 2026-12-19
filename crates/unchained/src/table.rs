@@ -1,3 +1,28 @@
+use crate::{hash::hash64, tags::tag};
+
+/// Number of lower bits of a directory entry that hold the slot's Bloom filter. The bits above hold
+/// the count or offset.
+const FILTER_BITS: u32 = u16::BITS;
+
+/// Counts the keys per directory slot, the first pass of the build, see Figure 10 in the paper.
+///
+/// Each entry holds the number of keys in its slot in the upper 48 bits and the slot's Bloom
+/// filter, the OR of its keys' tags, in the lower 16 bits. Duplicate keys are counted each time.
+fn count(keys: &[u64]) -> Vec<u64> {
+    let slots = directory_slots(keys.len());
+    let mut result = vec![0u64; slots];
+    let shift = slot_shift(slots);
+
+    for &key in keys {
+        let hash = hash64(key);
+        let entry = &mut result[slot(hash, shift)];
+        *entry += 1 << FILTER_BITS;
+        *entry |= u64::from(tag(hash));
+    }
+
+    result
+}
+
 /// Returns the number of directory slots for `key_count` keys: 2^⌈log2(1.125 · key_count)⌉, as
 /// in the paper (§3.1, Figure 7).
 ///
@@ -13,9 +38,80 @@ fn directory_slots(key_count: usize) -> usize {
     }
 }
 
+/// Returns how far to shift a hash to the right to get its slot in a directory with `slots` slots.
+///
+/// `slots` must be a power of two and at least 2.
+fn slot_shift(slots: usize) -> u32 {
+    u64::BITS - slots.trailing_zeros()
+}
+
+/// Returns the directory slot of `hash`, its upper bits, given the [`slot_shift`] of the directory.
+fn slot(hash: u64, shift: u32) -> usize {
+    (hash >> shift) as usize
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::{
+        hash::hash64,
+        tags::{could_contain, tag},
+    };
+
     use super::*;
+
+    #[test]
+    fn count_of_no_keys_is_an_empty_directory() {
+        assert_eq!(count(&[]), [0, 0]);
+    }
+
+    #[test]
+    fn counts_add_up_to_the_number_of_keys() {
+        assert_eq!(
+            count(&(0..100_000).collect::<Vec<u64>>())
+                .iter()
+                .map(|entry| entry >> FILTER_BITS)
+                .sum::<u64>(),
+            100_000,
+            "left is the sum of the counts of all slots, right the number of keys"
+        );
+    }
+
+    #[test]
+    fn count_includes_duplicate_keys() {
+        // the upper and lower 2 bits of this key's hash differ, so taking the slot from the wrong
+        // end is caught
+        let key = 11;
+        let keys = &[key; 3];
+        let mut expected = vec![(0u64, 0u16); 4];
+        let hash = hash64(key);
+        // 4 slots need 2 bits, deliberately not using slot()
+        let slot = (hash >> (64 - 2)) as usize;
+        expected[slot] = (keys.len() as u64, tag(hash));
+
+        // unpack the entries to make a failure readable
+        let actual: Vec<(u64, u16)> = count(keys)
+            .into_iter()
+            .map(|entry| (entry >> FILTER_BITS, entry as u16))
+            .collect();
+        assert_eq!(actual, expected, "each slot is (count, filter)");
+    }
+
+    #[test]
+    fn filters_contain_every_key() {
+        let keys: Vec<u64> = (0..100_000).collect();
+        let shift = slot_shift(directory_slots(keys.len()));
+        let directory = count(&keys);
+
+        assert_eq!(
+            keys.into_iter().find(|&key| {
+                let hash = hash64(key);
+                let entry = directory[slot(hash, shift)];
+                !could_contain(entry as u16, hash)
+            }),
+            None,
+            "left is the first key its slot's filter does not contain"
+        );
+    }
 
     #[test]
     fn zero_keys() {
