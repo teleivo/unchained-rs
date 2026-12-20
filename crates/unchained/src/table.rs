@@ -1,6 +1,9 @@
-use join_table::JoinTable;
+use join_table::{JoinTable, Match};
 
-use crate::{hash::hash64, tags::tag};
+use crate::{
+    hash::hash64,
+    tags::{could_contain, tag},
+};
 
 /// The unchained hash table from the paper: a directory of slots pointing into one dense array of
 /// tuples, see Section 3.1 and Figure 4.
@@ -28,8 +31,36 @@ impl JoinTable for UnchainedTable {
         Self { directory, tuples }
     }
 
-    fn probe(&self, keys: &[u64], out: &mut Vec<join_table::Match>) {
-        todo!()
+    fn probe(&self, keys: &[u64], out: &mut Vec<Match>) {
+        assert!(
+            keys.len() <= u32::MAX as usize,
+            "too many probe rows for u32"
+        );
+
+        out.clear();
+        let shift = slot_shift(self.directory.len());
+        for (probe_row, &key) in keys.iter().enumerate() {
+            let hash = hash64(key);
+            let slot = slot(hash, shift);
+            let entry = self.directory[slot];
+            let filter = entry as u16;
+            if could_contain(filter, hash) {
+                let start = if slot > 0 {
+                    (self.directory[slot - 1] >> FILTER_BITS) as usize
+                } else {
+                    0
+                };
+                let end = (entry >> FILTER_BITS) as usize;
+                for tuple in &self.tuples[start..end] {
+                    if key == tuple.key {
+                        out.push(Match {
+                            probe_row: probe_row as u32,
+                            build_row: tuple.row,
+                        });
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -133,12 +164,74 @@ fn slot(hash: u64, shift: u32) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use baselines::assert_matches_oracle;
+
     use crate::{
         hash::hash64,
         tags::{could_contain, tag},
     };
 
     use super::*;
+
+    #[test]
+    fn probe_finds_every_duplicate_and_skips_misses() {
+        let keys = [11; 3];
+        let table = UnchainedTable::build(&keys);
+
+        // some stale matches that should get cleared on probe
+        let mut out = vec![Match {
+            probe_row: 7,
+            build_row: 7,
+        }];
+        // 5 lands in an empty slot, 848 in the slot of the 11s and passes its filter, so only
+        // comparing the keys rejects it
+        table.probe(&[11, 5, 848], &mut out);
+
+        out.sort_unstable();
+        assert_eq!(
+            out,
+            [
+                Match {
+                    probe_row: 0,
+                    build_row: 0
+                },
+                Match {
+                    probe_row: 0,
+                    build_row: 1
+                },
+                Match {
+                    probe_row: 0,
+                    build_row: 2
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn probe_of_unique_keys_matches_oracle() {
+        for (build_size, probe_size, hit_rate) in [
+            (100, 100, 0.5),
+            (0, 10, 0.0),            // empty build
+            (100, 0, 0.5),           // empty probe
+            (100, 1000, 0.1),        // mostly misses
+            (1000, 100, 1.0),        // only hits
+            (100_000, 100_000, 0.5), // large directory
+        ] {
+            let join_keys = datagen::unique_keys(build_size, probe_size, hit_rate, 26);
+            assert_matches_oracle::<UnchainedTable>(&join_keys.build, &join_keys.probe);
+        }
+    }
+
+    #[test]
+    fn probe_of_duplicate_keys_matches_oracle() {
+        // keys repeat on both sides, probe keys from 1000 on are misses
+        assert_matches_oracle::<UnchainedTable>(
+            &(0..10_000).map(|row| row % 1000).collect::<Vec<u64>>(),
+            &(0..10_000).map(|row| row % 1500).collect::<Vec<u64>>(),
+        );
+        // all build keys are the same, so one slot holds every tuple
+        assert_matches_oracle::<UnchainedTable>(&[7; 1000], &[7, 8, 7]);
+    }
 
     #[test]
     fn count_of_no_keys_is_an_empty_directory() {
