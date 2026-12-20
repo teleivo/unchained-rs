@@ -23,6 +23,21 @@ fn count(keys: &[u64]) -> Vec<u64> {
     result
 }
 
+/// Turns the counts from [`count`] into start offsets, the second pass of the build, see Figure 10
+/// in the paper.
+///
+/// The upper 48 bits of each entry become the exclusive prefix sum of the counts: the number of
+/// keys in all slots before it. This is where the slot's range starts in the dense array of keys.
+/// The filters in the lower 16 bits stay the same.
+fn prefix_sum(directory: &mut [u64]) {
+    let mut start = 0;
+    for entry in directory {
+        let count = *entry >> FILTER_BITS;
+        *entry = (start << FILTER_BITS) | u64::from(*entry as u16);
+        start += count;
+    }
+}
+
 /// Returns the number of directory slots for `key_count` keys: 2^⌈log2(1.125 · key_count)⌉, as
 /// in the paper (§3.1, Figure 7).
 ///
@@ -110,6 +125,21 @@ mod tests {
             }),
             None,
             "left is the first key its slot's filter does not contain"
+        );
+    }
+
+    #[test]
+    fn prefix_sum_turns_counts_into_starts_and_keeps_filters() {
+        let counts = [(2, 1), (0, 2), (1, 3), (2, 4)];
+        let expected = [(0, 1), (2, 2), (2, 3), (3, 4)];
+        let mut directory = counts.map(|(count, filter)| (count << FILTER_BITS) | filter);
+
+        prefix_sum(&mut directory);
+
+        assert_eq!(
+            directory.map(|entry| (entry >> FILTER_BITS, entry as u16)),
+            expected,
+            "each slot is (start, filter), from (count, filter) {counts:?}"
         );
     }
 
