@@ -1,5 +1,16 @@
 use crate::{hash::hash64, tags::tag};
 
+/// A build key and its row, the element of the dense array that the directory's offsets point into.
+///
+/// Stores the key itself instead of its hash, so the probe can compare keys without looking them up
+/// elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Tuple {
+    key: u64,
+    /// Position of the key in the keys the table was built from.
+    row: u32,
+}
+
 /// Number of lower bits of a directory entry that hold the slot's Bloom filter. The bits above hold
 /// the count or offset.
 const FILTER_BITS: u32 = u16::BITS;
@@ -36,6 +47,28 @@ fn prefix_sum(directory: &mut [u64]) {
         *entry = (start << FILTER_BITS) | u64::from(*entry as u16);
         start += count;
     }
+}
+
+/// Copies each key with its row to its slot's range, the third and last pass of the build, see
+/// Figure 10 in the paper.
+///
+/// Expects the start offsets from [`prefix_sum`] for the same `keys`. Writing a tuple moves its
+/// slot's offset forward by 1, so afterwards each entry holds the end of its slot's range, which is
+/// also the start of the next slot's. The filters stay the same.
+fn copy(keys: &[u64], directory: &mut [u64]) -> Vec<Tuple> {
+    let mut result = vec![Tuple { key: 0, row: 0 }; keys.len()];
+    let shift = slot_shift(directory.len());
+
+    for (row, &key) in keys.iter().enumerate() {
+        let entry = &mut directory[slot(hash64(key), shift)];
+        let offset = (*entry >> FILTER_BITS) as usize;
+        result[offset] = Tuple {
+            key,
+            row: row as u32,
+        };
+        *entry += 1 << FILTER_BITS;
+    }
+    result
 }
 
 /// Returns the number of directory slots for `key_count` keys: 2^⌈log2(1.125 · key_count)⌉, as
@@ -140,6 +173,40 @@ mod tests {
             directory.map(|entry| (entry >> FILTER_BITS, entry as u16)),
             expected,
             "each slot is (start, filter), from (count, filter) {counts:?}"
+        );
+    }
+
+    #[test]
+    fn copy_of_no_keys_is_empty() {
+        let keys = [];
+        let mut directory = count(&keys);
+        prefix_sum(&mut directory);
+
+        assert_eq!(copy(&keys, &mut directory), []);
+        assert_eq!(directory, [0, 0]);
+    }
+
+    #[test]
+    fn copy_keeps_duplicate_keys_in_row_order() {
+        let key = 11;
+        let keys = [key; 3];
+        let mut directory = count(&keys);
+        prefix_sum(&mut directory);
+
+        assert_eq!(
+            copy(&keys, &mut directory),
+            [
+                Tuple { key, row: 0 },
+                Tuple { key, row: 1 },
+                Tuple { key, row: 2 }
+            ]
+        );
+        assert_eq!(
+            directory
+                .iter()
+                .map(|&entry| (entry >> FILTER_BITS, entry as u16))
+                .collect::<Vec<_>>(),
+            [(0, 0), (0, 0), (0, 0), (3, tag(hash64(key)))]
         );
     }
 
