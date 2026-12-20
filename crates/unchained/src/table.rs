@@ -1,4 +1,37 @@
+use join_table::JoinTable;
+
 use crate::{hash::hash64, tags::tag};
+
+/// The unchained hash table from the paper: a directory of slots pointing into one dense array of
+/// tuples, see Section 3.1 and Figure 4.
+///
+/// A key's slot is the upper bits of its hash. All tuples of a slot are next to each other in the
+/// array, so a probe scans one range instead of following a chain.
+pub struct UnchainedTable {
+    /// One entry per slot: the end of the slot's range in `tuples` in the upper 48 bits and the
+    /// slot's Bloom filter in the lower 16. The range starts where the previous slot's ends, or at
+    /// 0 for the first slot.
+    directory: Vec<u64>,
+    /// The build keys with their rows, grouped by slot.
+    tuples: Vec<Tuple>,
+}
+
+impl JoinTable for UnchainedTable {
+    fn build(keys: &[u64]) -> Self {
+        assert!(keys.len() <= u32::MAX as usize, "too many rows for u32");
+
+        // the three passes of Figure 10 in the paper
+        let mut directory = count(keys);
+        prefix_sum(&mut directory);
+        let tuples = copy(keys, &mut directory);
+
+        Self { directory, tuples }
+    }
+
+    fn probe(&self, keys: &[u64], out: &mut Vec<join_table::Match>) {
+        todo!()
+    }
+}
 
 /// A build key and its row, the element of the dense array that the directory's offsets point into.
 ///
