@@ -43,14 +43,13 @@ impl JoinTable for UnchainedTable {
             let hash = hash64(key);
             let slot = slot(hash, shift);
             let entry = self.directory[slot];
-            let filter = entry as u16;
-            if could_contain(filter, hash) {
+            if could_contain(filter(entry), hash) {
                 let start = if slot > 0 {
-                    (self.directory[slot - 1] >> FILTER_BITS) as usize
+                    offset(self.directory[slot - 1])
                 } else {
                     0
                 };
-                let end = (entry >> FILTER_BITS) as usize;
+                let end = offset(entry);
                 for tuple in &self.tuples[start..end] {
                     if key == tuple.key {
                         out.push(Match {
@@ -107,8 +106,8 @@ fn count(keys: &[u64]) -> Vec<u64> {
 fn prefix_sum(directory: &mut [u64]) {
     let mut start = 0;
     for entry in directory {
-        let count = *entry >> FILTER_BITS;
-        *entry = (start << FILTER_BITS) | u64::from(*entry as u16);
+        let count = offset(*entry);
+        *entry = ((start as u64) << FILTER_BITS) | u64::from(filter(*entry));
         start += count;
     }
 }
@@ -125,8 +124,7 @@ fn copy(keys: &[u64], directory: &mut [u64]) -> Vec<Tuple> {
 
     for (row, &key) in keys.iter().enumerate() {
         let entry = &mut directory[slot(hash64(key), shift)];
-        let offset = (*entry >> FILTER_BITS) as usize;
-        result[offset] = Tuple {
+        result[offset(*entry)] = Tuple {
             key,
             row: row as u32,
         };
@@ -160,6 +158,16 @@ fn slot_shift(slots: usize) -> u32 {
 /// Returns the directory slot of `hash`, its upper bits, given the [`slot_shift`] of the directory.
 fn slot(hash: u64, shift: u32) -> usize {
     (hash >> shift) as usize
+}
+
+/// Returns the Bloom filter in the lower 16 bits of a directory entry.
+fn filter(entry: u64) -> u16 {
+    entry as u16
+}
+
+/// Returns the count or offset in the upper 48 bits of a directory entry.
+fn offset(entry: u64) -> usize {
+    (entry >> FILTER_BITS) as usize
 }
 
 #[cfg(test)]
@@ -238,8 +246,8 @@ mod tests {
         assert_eq!(
             count(&(0..100_000).collect::<Vec<u64>>())
                 .iter()
-                .map(|entry| entry >> FILTER_BITS)
-                .sum::<u64>(),
+                .map(|&entry| offset(entry))
+                .sum::<usize>(),
             100_000,
             "left is the sum of the counts of all slots, right the number of keys"
         );
@@ -251,16 +259,16 @@ mod tests {
         // end is caught
         let key = 11;
         let keys = &[key; 3];
-        let mut expected = vec![(0u64, 0u16); 4];
+        let mut expected = vec![(0usize, 0u16); 4];
         let hash = hash64(key);
         // 4 slots need 2 bits, deliberately not using slot()
         let slot = (hash >> (64 - 2)) as usize;
-        expected[slot] = (keys.len() as u64, tag(hash));
+        expected[slot] = (keys.len(), tag(hash));
 
         // unpack the entries to make a failure readable
-        let actual: Vec<(u64, u16)> = count(keys)
+        let actual: Vec<(usize, u16)> = count(keys)
             .into_iter()
-            .map(|entry| (entry >> FILTER_BITS, entry as u16))
+            .map(|entry| (offset(entry), filter(entry)))
             .collect();
         assert_eq!(actual, expected, "each slot is (count, filter)");
     }
@@ -275,7 +283,7 @@ mod tests {
             keys.into_iter().find(|&key| {
                 let hash = hash64(key);
                 let entry = directory[slot(hash, shift)];
-                !could_contain(entry as u16, hash)
+                !could_contain(filter(entry), hash)
             }),
             None,
             "left is the first key its slot's filter does not contain"
@@ -298,8 +306,8 @@ mod tests {
             .iter()
             .filter(|&&probe_key| {
                 let hash = hash64(probe_key);
-                let filter = directory[slot(hash, shift)] as u16;
-                could_contain(filter, hash)
+                let entry = directory[slot(hash, shift)];
+                could_contain(filter(entry), hash)
             })
             .count();
 
@@ -319,7 +327,7 @@ mod tests {
         prefix_sum(&mut directory);
 
         assert_eq!(
-            directory.map(|entry| (entry >> FILTER_BITS, entry as u16)),
+            directory.map(|entry| (offset(entry), filter(entry))),
             expected,
             "each slot is (start, filter), from (count, filter) {counts:?}"
         );
@@ -353,7 +361,7 @@ mod tests {
         assert_eq!(
             directory
                 .iter()
-                .map(|&entry| (entry >> FILTER_BITS, entry as u16))
+                .map(|&entry| (offset(entry), filter(entry)))
                 .collect::<Vec<_>>(),
             [(0, 0), (0, 0), (0, 0), (3, tag(hash64(key)))]
         );
