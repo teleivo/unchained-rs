@@ -132,10 +132,11 @@ fn copy(keys: &[u64], directory: &mut [u64]) -> Vec<Tuple> {
     result
 }
 
-/// Returns the number of directory slots for `key_count` keys: 2^⌈log2(1.125 · key_count)⌉, as
-/// in the paper (§3.1, Figure 7).
+/// Returns the number of directory slots for `key_count` keys: 2^⌈log2(1.125 · key_count)⌉, see
+/// Figure 7 in the paper.
 ///
-/// The result is a power of two, so a slot is the upper bits of a hash, and the load is about 65%.
+/// The result is a power of two, so a slot is the upper bits of a hash. Rounding up to it puts the
+/// load, keys per slot, between 44% and 89%. The paper assumes about 65%.
 ///
 /// Returns 2 for 0 keys, where the formula is undefined. With 1 slot, the shift from hash to slot
 /// would be 64, which overflows.
