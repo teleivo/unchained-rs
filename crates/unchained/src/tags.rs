@@ -25,7 +25,7 @@ pub(crate) fn tag_index(hash: u64) -> usize {
 ///
 /// All 1820 unique tags, then every 8th one again to fill 2048 slots. The paper pads with random
 /// tags; an even spread gives about the same false-positive rate without a PRNG.
-pub static TAGS: [u16; TAG_COUNT] = tags_padded();
+static TAGS: [u16; TAG_COUNT] = tags_padded();
 
 /// All `u16` with 4 bits set, ascending, computed at compile time.
 static TAGS_UNIQUE: [u16; TAG_COUNT_UNIQUE] = tags_unique();
@@ -65,16 +65,6 @@ const fn tags_unique() -> [u16; TAG_COUNT_UNIQUE] {
         "TAG_COUNT_UNIQUE must equal C(16,TAG_BITS_SET)"
     );
     result
-}
-
-/// Returns all `u16` with `k` bits set, ascending.
-///
-/// # Panics
-///
-/// If `k > 16`.
-pub fn generate_tags(k: u32) -> Vec<u16> {
-    assert!(k <= u16::BITS, "k must be <= 16 got {k}");
-    (0u16..=u16::MAX).filter(|i| i.count_ones() == k).collect()
 }
 
 #[cfg(test)]
@@ -175,6 +165,16 @@ mod tests {
     #[test]
     fn unique_tags_match_generate_tags() {
         assert_eq!(TAGS_UNIQUE.as_slice(), generate_tags(TAG_BITS_SET));
+    }
+
+    /// Returns all `u16` with `k` bits set, ascending.
+    ///
+    /// # Panics
+    ///
+    /// If `k > 16`.
+    fn generate_tags(k: u32) -> Vec<u16> {
+        assert!(k <= u16::BITS, "k must be <= 16 got {k}");
+        (0u16..=u16::MAX).filter(|i| i.count_ones() == k).collect()
     }
 
     #[test]
