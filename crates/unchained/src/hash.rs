@@ -1,5 +1,8 @@
 use std::arch::x86_64::_mm_crc32_u64;
 
+#[cfg(not(target_feature = "sse4.2"))]
+compile_error!("unchained needs SSE4.2, enable it with -C target-feature=+sse4.2");
+
 /// Hashes a 64-bit key using two CRC32 instructions and a multiplication, see Figure 8 in the
 /// paper.
 ///
@@ -11,7 +14,7 @@ pub(crate) fn hash64(key: u64) -> u64 {
     const SEED1: u32 = 0xFFFF_FFFF;
     const SEED2: u32 = 0x04C1_1DB7;
     const K: u64 = 0x2545F4914F6CDD1D; // mixing constant
-    // SAFETY: SSE4.2 is enabled for the whole build in .cargo/config.toml.
+    // SAFETY: the compile_error above rejects builds without SSE4.2.
     let (crc1, crc2) = unsafe {
         (
             _mm_crc32_u64(u64::from(SEED1), key),

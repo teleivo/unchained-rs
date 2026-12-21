@@ -12,6 +12,10 @@ pub trait JoinTable {
     /// Replaces the contents of `out` with every [`Match`], in no particular order.
     ///
     /// Reuse `out` between calls to avoid allocating.
+    ///
+    /// # Panics
+    ///
+    /// If there are more than `u32::MAX` keys.
     fn probe(&self, keys: &[u64], out: &mut Vec<Match>);
 }
 
