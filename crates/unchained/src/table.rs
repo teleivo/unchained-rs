@@ -39,24 +39,26 @@ impl JoinTable for UnchainedTable {
 
         out.clear();
         let shift = slot_shift(self.directory.len());
-        for (probe_row, &key) in keys.iter().enumerate() {
+        for (probe_row, &key) in (0u32..).zip(keys) {
             let hash = hash64(key);
             let slot = slot(hash, shift);
             let entry = self.directory[slot];
-            if could_contain(filter(entry), hash) {
-                let start = if slot > 0 {
-                    offset(self.directory[slot - 1])
-                } else {
-                    0
-                };
-                let end = offset(entry);
-                for tuple in &self.tuples[start..end] {
-                    if key == tuple.key {
-                        out.push(Match {
-                            probe_row: probe_row as u32,
-                            build_row: tuple.row,
-                        });
-                    }
+            if !could_contain(filter(entry), hash) {
+                continue;
+            }
+
+            let start = if slot > 0 {
+                offset(self.directory[slot - 1])
+            } else {
+                0
+            };
+            let end = offset(entry);
+            for tuple in &self.tuples[start..end] {
+                if key == tuple.key {
+                    out.push(Match {
+                        probe_row,
+                        build_row: tuple.row,
+                    });
                 }
             }
         }
@@ -122,12 +124,9 @@ fn copy(keys: &[u64], directory: &mut [u64]) -> Vec<Tuple> {
     let mut result = vec![Tuple { key: 0, row: 0 }; keys.len()];
     let shift = slot_shift(directory.len());
 
-    for (row, &key) in keys.iter().enumerate() {
+    for (row, &key) in (0u32..).zip(keys) {
         let entry = &mut directory[slot(hash64(key), shift)];
-        result[offset(*entry)] = Tuple {
-            key,
-            row: row as u32,
-        };
+        result[offset(*entry)] = Tuple { key, row };
         *entry += 1 << FILTER_BITS;
     }
     result
