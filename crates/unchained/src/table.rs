@@ -234,6 +234,34 @@ mod tests {
     }
 
     #[test]
+    fn filter_false_positive_rate_matches_paper() {
+        // the paper expects 1 in 168 lookups of missing keys to pass the filter at 65% load, see
+        // Section 3.2 and Figure 7
+        let keys: Vec<u64> = (0..681_574).collect();
+        let directory = count(&keys);
+        let load = keys.len() as f64 / directory.len() as f64;
+        assert!((load - 0.65).abs() < 0.001, "load is {load}, not 65%");
+        let shift = slot_shift(directory.len());
+
+        // none of these keys are in the table, so each one that passes is a false positive
+        let probe_keys: Vec<u64> = (681_574..1_681_574).collect();
+        let false_positives = probe_keys
+            .iter()
+            .filter(|&&probe_key| {
+                let hash = hash64(probe_key);
+                let filter = directory[slot(hash, shift)] as u16;
+                could_contain(filter, hash)
+            })
+            .count();
+
+        let one_in = probe_keys.len() as f64 / false_positives as f64;
+        assert!(
+            (one_in - 168.0).abs() < 20.0,
+            "1 in {one_in} missing keys passes the filter, not about 1 in 168"
+        );
+    }
+
+    #[test]
     fn count_of_no_keys_is_an_empty_directory() {
         assert_eq!(count(&[]), [0, 0]);
     }
