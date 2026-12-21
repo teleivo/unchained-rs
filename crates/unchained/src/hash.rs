@@ -38,58 +38,71 @@ mod tests {
 
     use super::*;
 
+    /// How far to shift sequential keys to the left, so they differ in their lower or upper half.
+    const KEY_SHIFTS: [u32; 2] = [0, 32];
+
     #[test]
     fn sequential_keys_have_unique_hashes() {
-        let mut seen = HashSet::new();
-        assert_eq!(
-            (0..100_000u64).find(|k| !seen.insert(hash64(*k))),
-            None,
-            "left is the first key whose hash was already seen"
-        );
+        for key_shift in KEY_SHIFTS {
+            let mut seen = HashSet::new();
+            assert_eq!(
+                (0..100_000u64)
+                    .map(|i| i << key_shift)
+                    .find(|&key| !seen.insert(hash64(key))),
+                None,
+                "key_shift={key_shift}: left is the first key whose hash was already seen"
+            );
+        }
     }
 
     #[test]
     fn sequential_keys_spread_over_slots() {
-        let mut slots = [0usize; 1 << 10];
-        (0..100_000u64)
-            .map(hash64)
-            .map(|h| h >> 54)
-            .for_each(|slot| slots[slot as usize] += 1);
-        assert_eq!(
-            slots.iter().position(|count| *count == 0),
-            None,
-            "left is the first empty slot"
-        );
-        let average = slots.iter().sum::<usize>() / slots.len();
-        assert_eq!(
-            slots
-                .iter()
-                .enumerate()
-                .find(|(_i, count)| **count > 2 * average),
-            None,
-            "left is the first (slot, count) with more than twice the average count"
-        );
+        for key_shift in KEY_SHIFTS {
+            let mut slots = [0usize; 1 << 10];
+            (0..100_000u64)
+                .map(|i| hash64(i << key_shift))
+                .map(|h| h >> 54)
+                .for_each(|slot| slots[slot as usize] += 1);
+            assert_eq!(
+                slots.iter().position(|count| *count == 0),
+                None,
+                "key_shift={key_shift}: left is the first empty slot"
+            );
+            let average = slots.iter().sum::<usize>() / slots.len();
+            assert_eq!(
+                slots
+                    .iter()
+                    .enumerate()
+                    .find(|(_i, count)| **count > 2 * average),
+                None,
+                "key_shift={key_shift}: left is the first (slot, count) with more than twice the \
+                 average count"
+            );
+        }
     }
 
     #[test]
     fn sequential_keys_spread_over_tags() {
-        let mut tags = [0usize; 1 << TAG_INDEX_BITS];
-        (0..100_000u64)
-            .map(hash64)
-            .map(tag_index)
-            .for_each(|index| tags[index] += 1);
-        assert_eq!(
-            tags.iter().position(|count| *count == 0),
-            None,
-            "left is the first unused tag index"
-        );
-        let average = tags.iter().sum::<usize>() / tags.len();
-        assert_eq!(
-            tags.iter()
-                .enumerate()
-                .find(|(_i, count)| **count > 2 * average),
-            None,
-            "left is the first (tag index, count) with more than twice the average count"
-        );
+        for key_shift in KEY_SHIFTS {
+            let mut tags = [0usize; 1 << TAG_INDEX_BITS];
+            (0..100_000u64)
+                .map(|i| hash64(i << key_shift))
+                .map(tag_index)
+                .for_each(|index| tags[index] += 1);
+            assert_eq!(
+                tags.iter().position(|count| *count == 0),
+                None,
+                "key_shift={key_shift}: left is the first unused tag index"
+            );
+            let average = tags.iter().sum::<usize>() / tags.len();
+            assert_eq!(
+                tags.iter()
+                    .enumerate()
+                    .find(|(_i, count)| **count > 2 * average),
+                None,
+                "key_shift={key_shift}: left is the first (tag index, count) with more than twice \
+                 the average count"
+            );
+        }
     }
 }
