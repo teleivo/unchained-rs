@@ -8,6 +8,10 @@ compile_error!("unchained needs SSE4.2, enable it with -C target-feature=+sse4.2
 ///
 /// The upper bits select the directory slot, the upper 11 of the lower 32 bits select the Bloom
 /// filter tag.
+///
+/// Different keys can have the same hash, so always compare the keys too. There are only 2^32
+/// distinct hashes, not 2^64: the two CRCs of a key always differ by the same constant (XOR), so
+/// the second one adds no information.
 pub(crate) fn hash64(key: u64) -> u64 {
     // Arbitrary but different, the paper gives no values. SEED1 is the usual CRC32 start value,
     // SEED2 is the one used in https://github.com/TimoKersten/db-engine-paradigms.
