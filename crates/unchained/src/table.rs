@@ -1,9 +1,8 @@
 use join_table::{JoinTable, Match};
 
-use crate::{
-    hash::hash64,
-    tags::{could_contain, tag},
-};
+use hash::hash64;
+
+use crate::tags::{could_contain, tag};
 
 /// The unchained hash table from the paper: a directory of slots pointing into one dense array of
 /// tuples, see Section 3.1 and Figure 4.

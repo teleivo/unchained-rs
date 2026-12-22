@@ -1,18 +1,18 @@
 use std::arch::x86_64::_mm_crc32_u64;
 
 #[cfg(not(target_feature = "sse4.2"))]
-compile_error!("unchained needs SSE4.2, enable it with -C target-feature=+sse4.2");
+compile_error!("hash needs SSE4.2, enable it with -C target-feature=+sse4.2");
 
 /// Hashes a 64-bit key using two CRC32 instructions and a multiplication, see Figure 8 in the
 /// paper.
 ///
-/// The upper bits select the directory slot, the upper 11 of the lower 32 bits select the Bloom
-/// filter tag.
+/// The unchained table takes the directory slot from the upper bits and the Bloom filter tag from
+/// the upper 11 of the lower 32 bits.
 ///
 /// Different keys can have the same hash, so always compare the keys too. There are only 2^32
 /// distinct hashes, not 2^64: the two CRCs of a key always differ by the same constant (XOR), so
 /// the second one adds no information.
-pub(crate) fn hash64(key: u64) -> u64 {
+pub fn hash64(key: u64) -> u64 {
     // Arbitrary but different, the paper gives no values. SEED1 is the usual CRC32 start value,
     // SEED2 is the one used in https://github.com/TimoKersten/db-engine-paradigms.
     const SEED1: u32 = 0xFFFF_FFFF;
@@ -33,8 +33,6 @@ pub(crate) fn hash64(key: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-
-    use crate::tags::{TAG_INDEX_BITS, tag_index};
 
     use super::*;
 
@@ -77,31 +75,6 @@ mod tests {
                 None,
                 "key_shift={key_shift}: left is the first (slot, count) with more than twice the \
                  average count"
-            );
-        }
-    }
-
-    #[test]
-    fn sequential_keys_spread_over_tags() {
-        for key_shift in KEY_SHIFTS {
-            let mut tags = [0usize; 1 << TAG_INDEX_BITS];
-            (0..100_000u64)
-                .map(|i| hash64(i << key_shift))
-                .map(tag_index)
-                .for_each(|index| tags[index] += 1);
-            assert_eq!(
-                tags.iter().position(|count| *count == 0),
-                None,
-                "key_shift={key_shift}: left is the first unused tag index"
-            );
-            let average = tags.iter().sum::<usize>() / tags.len();
-            assert_eq!(
-                tags.iter()
-                    .enumerate()
-                    .find(|(_i, count)| **count > 2 * average),
-                None,
-                "key_shift={key_shift}: left is the first (tag index, count) with more than twice \
-                 the average count"
             );
         }
     }

@@ -1,4 +1,3 @@
-mod hash;
 mod table;
 mod tags;
 

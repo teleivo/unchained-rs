@@ -60,6 +60,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hash"
+version = "0.1.0"
+
+[[package]]
 name = "join-table"
 version = "0.1.0"
 
@@ -98,5 +102,6 @@ version = "0.1.0"
 dependencies = [
  "baselines",
  "datagen",
+ "hash",
  "join-table",
 ]

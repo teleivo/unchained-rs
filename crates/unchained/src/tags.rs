@@ -71,7 +71,7 @@ const fn tags_unique() -> [u16; TAG_COUNT_UNIQUE] {
 mod tests {
     use std::collections::HashSet;
 
-    use crate::hash::hash64;
+    use hash::hash64;
 
     use super::*;
 
@@ -220,5 +220,30 @@ mod tests {
             .copied()
             .filter(|n| n.count_ones() != k)
             .collect()
+    }
+
+    #[test]
+    fn sequential_keys_spread_over_tags() {
+        for key_shift in [0, 32] {
+            let mut tags = [0usize; 1 << TAG_INDEX_BITS];
+            (0..100_000u64)
+                .map(|i| hash64(i << key_shift))
+                .map(tag_index)
+                .for_each(|index| tags[index] += 1);
+            assert_eq!(
+                tags.iter().position(|count| *count == 0),
+                None,
+                "key_shift={key_shift}: left is the first unused tag index"
+            );
+            let average = tags.iter().sum::<usize>() / tags.len();
+            assert_eq!(
+                tags.iter()
+                    .enumerate()
+                    .find(|(_i, count)| **count > 2 * average),
+                None,
+                "key_shift={key_shift}: left is the first (tag index, count) with more than twice \
+                 the average count"
+            );
+        }
     }
 }
