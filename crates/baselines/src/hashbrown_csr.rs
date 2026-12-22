@@ -1,4 +1,4 @@
-use hash::hash64;
+use hash::crc_hash;
 use hashbrown::HashTable;
 use join_table::{JoinTable, Match};
 
@@ -43,9 +43,9 @@ impl JoinTable for HashbrownCsrTable {
         for (row, &key) in (0u32..).zip(keys) {
             index
                 .entry(
-                    hash64(key),
+                    crc_hash(key),
                     |entry: &KeyEntry| entry.key == key,
-                    |&entry| hash64(entry.key),
+                    |&entry| crc_hash(entry.key),
                 )
                 .and_modify(|entry| {
                     if entry.group_plus_one == 0 {
@@ -74,7 +74,7 @@ impl JoinTable for HashbrownCsrTable {
         // copy
         for (row, &key) in (0u32..).zip(keys) {
             let entry = index
-                .find(hash64(key), |entry: &KeyEntry| entry.key == key)
+                .find(crc_hash(key), |entry: &KeyEntry| entry.key == key)
                 .expect("every build key was inserted");
             if entry.group_plus_one == 0 {
                 continue;
@@ -108,10 +108,9 @@ impl JoinTable for HashbrownCsrTable {
         out.clear();
 
         for (probe_row, &probe_key) in (0u32..).zip(keys) {
-            let Some(entry) = self
-                .index
-                .find(hash64(probe_key), |entry: &KeyEntry| entry.key == probe_key)
-            else {
+            let Some(entry) = self.index.find(crc_hash(probe_key), |entry: &KeyEntry| {
+                entry.key == probe_key
+            }) else {
                 continue;
             };
 

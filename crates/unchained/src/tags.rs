@@ -71,7 +71,7 @@ const fn tags_unique() -> [u16; TAG_COUNT_UNIQUE] {
 mod tests {
     use std::collections::HashSet;
 
-    use hash::hash64;
+    use hash::crc_hash;
 
     use super::*;
 
@@ -79,7 +79,7 @@ mod tests {
     fn empty_filter_contains_nothing() {
         assert_eq!(
             (0..100_000u64)
-                .map(hash64)
+                .map(crc_hash)
                 .position(|hash| could_contain(0, hash)),
             None,
             "left is the first key whose hash an empty filter contains"
@@ -90,7 +90,7 @@ mod tests {
     fn filter_of_one_hash_contains_it() {
         assert_eq!(
             (0..100_000u64)
-                .map(hash64)
+                .map(crc_hash)
                 .position(|hash| !could_contain(tag(hash), hash)),
             None,
             "left is the first key whose hash a filter of its own tag does not contain"
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn filter_contains_every_hash_added() {
-        let hashes = (0..100_000u64).map(hash64).collect::<Vec<u64>>();
+        let hashes = (0..100_000u64).map(crc_hash).collect::<Vec<u64>>();
         let mut pairs = hashes.chunks(4).flat_map(|chunk| {
             let filter = chunk.iter().fold(0u16, |acc, &hash| acc | tag(hash));
             chunk.iter().map(move |&hash| (filter, hash))
@@ -116,7 +116,7 @@ mod tests {
     fn filter_missing_one_tag_bit_does_not_contain() {
         assert_eq!(
             (0..100_000u64)
-                .map(hash64)
+                .map(crc_hash)
                 .flat_map(|hash| {
                     let tag = tag(hash);
                     let mut missing_filters = Vec::with_capacity(TAG_BITS_SET as usize);
@@ -227,7 +227,7 @@ mod tests {
         for key_shift in [0, 32] {
             let mut tags = [0usize; 1 << TAG_INDEX_BITS];
             (0..100_000u64)
-                .map(|i| hash64(i << key_shift))
+                .map(|i| crc_hash(i << key_shift))
                 .map(tag_index)
                 .for_each(|index| tags[index] += 1);
             assert_eq!(

@@ -1,6 +1,6 @@
 use join_table::{JoinTable, Match};
 
-use hash::hash64;
+use hash::crc_hash;
 
 use crate::tags::{could_contain, tag};
 
@@ -39,7 +39,7 @@ impl JoinTable for UnchainedTable {
         out.clear();
         let shift = slot_shift(self.directory.len());
         for (probe_row, &key) in (0u32..).zip(keys) {
-            let hash = hash64(key);
+            let hash = crc_hash(key);
             let slot = slot(hash, shift);
             let entry = self.directory[slot];
             if !could_contain(filter(entry), hash) {
@@ -89,7 +89,7 @@ fn count(keys: &[u64]) -> Vec<u64> {
     let shift = slot_shift(slots);
 
     for &key in keys {
-        let hash = hash64(key);
+        let hash = crc_hash(key);
         let entry = &mut result[slot(hash, shift)];
         *entry += 1 << FILTER_BITS;
         *entry |= u64::from(tag(hash));
@@ -124,7 +124,7 @@ fn copy(keys: &[u64], directory: &mut [u64]) -> Vec<Tuple> {
     let shift = slot_shift(directory.len());
 
     for (row, &key) in (0u32..).zip(keys) {
-        let entry = &mut directory[slot(hash64(key), shift)];
+        let entry = &mut directory[slot(crc_hash(key), shift)];
         result[offset(*entry)] = Tuple { key, row };
         *entry += 1 << FILTER_BITS;
     }
@@ -259,7 +259,7 @@ mod tests {
         let key = 11;
         let keys = &[key; 3];
         let mut expected = vec![(0usize, 0u16); 4];
-        let hash = hash64(key);
+        let hash = crc_hash(key);
         // 4 slots need 2 bits, deliberately not using slot()
         let slot = (hash >> (64 - 2)) as usize;
         expected[slot] = (keys.len(), tag(hash));
@@ -280,7 +280,7 @@ mod tests {
 
         assert_eq!(
             keys.into_iter().find(|&key| {
-                let hash = hash64(key);
+                let hash = crc_hash(key);
                 let entry = directory[slot(hash, shift)];
                 !could_contain(filter(entry), hash)
             }),
@@ -304,7 +304,7 @@ mod tests {
         let false_positives = probe_keys
             .iter()
             .filter(|&&probe_key| {
-                let hash = hash64(probe_key);
+                let hash = crc_hash(probe_key);
                 let entry = directory[slot(hash, shift)];
                 could_contain(filter(entry), hash)
             })
@@ -362,7 +362,7 @@ mod tests {
                 .iter()
                 .map(|&entry| (offset(entry), filter(entry)))
                 .collect::<Vec<_>>(),
-            [(0, 0), (0, 0), (0, 0), (3, tag(hash64(key)))]
+            [(0, 0), (0, 0), (0, 0), (3, tag(crc_hash(key)))]
         );
     }
 
