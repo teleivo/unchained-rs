@@ -78,4 +78,31 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn sequential_keys_spread_over_buckets() {
+        // hashbrown takes the bucket from the lower bits, unlike the unchained table
+        for key_shift in KEY_SHIFTS {
+            let mut buckets = [0usize; 1 << 10];
+            (0..100_000u64)
+                .map(|i| hash64(i << key_shift))
+                .map(|h| h & 1023)
+                .for_each(|bucket| buckets[bucket as usize] += 1);
+            assert_eq!(
+                buckets.iter().position(|count| *count == 0),
+                None,
+                "key_shift={key_shift}: left is the first empty bucket"
+            );
+            let average = buckets.iter().sum::<usize>() / buckets.len();
+            assert_eq!(
+                buckets
+                    .iter()
+                    .enumerate()
+                    .find(|(_i, count)| **count > 2 * average),
+                None,
+                "key_shift={key_shift}: left is the first (bucket, count) with more than twice the \
+                 average count"
+            );
+        }
+    }
 }

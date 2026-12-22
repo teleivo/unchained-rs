@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-hash = { version = "0.1.0", path = "../hash" }
-join-table = { version = "0.1.0", path = "../join-table" }
+hash.workspace = true
+join-table.workspace = true
 
 [dev-dependencies]
-baselines = { version = "0.1.0", path = "../baselines" }
-datagen = { version = "0.1.0", path = "../datagen" }
+baselines.workspace = true
+datagen.workspace = true

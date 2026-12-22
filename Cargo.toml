@@ -1,3 +1,11 @@
 [workspace]
 members = ["crates/baselines", "crates/bench", "crates/datagen", "crates/hash", "crates/join-table","crates/unchained"]
 resolver = "3"
+
+[workspace.dependencies]
+baselines = { version = "0.1.0", path = "crates/baselines" }
+datagen = { version = "0.1.0", path = "crates/datagen" }
+hash = { version = "0.1.0", path = "crates/hash" }
+hashbrown = "0.17.2"
+join-table = { version = "0.1.0", path = "crates/join-table" }
+rand = "0.10.5"
