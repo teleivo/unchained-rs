@@ -1,3 +1,8 @@
+use std::{
+    cmp::{max, min},
+    collections::HashSet,
+};
+
 use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus, seq::SliceRandom};
 
 /// Keys for both sides of a join.
@@ -8,6 +13,12 @@ pub struct JoinKeys {
 }
 
 /// Generates unique build keys, and probe keys of which a `hit_rate` share is in the build keys.
+///
+/// Build keys are random and spread over the whole `u64` range, so DataFusion would hash them
+/// instead of using its perfect hash join for dense keys. Misses are never build keys, and fall
+/// between the smallest and largest build key, so DataFusion's min/max dynamic filter would not
+/// drop them before the join. With fewer than 2 build keys there is no such range, and misses are
+/// spread over the whole `u64` range.
 ///
 /// Probe keys may repeat and are shuffled. The same arguments always give the same keys.
 ///
@@ -25,11 +36,37 @@ pub fn unique_keys(build_size: usize, probe_size: usize, hit_rate: f64, seed: u6
     );
 
     let mut rng = Xoshiro256PlusPlus::seed_from_u64(seed);
-    let build: Vec<u64> = (0..build_size as u64).collect();
+    let mut build: Vec<u64> = Vec::with_capacity(build_size);
+    let mut build_set: HashSet<u64> = HashSet::with_capacity(build_size);
+    let mut min_key = u64::MAX;
+    let mut max_key = u64::MIN;
+    for _ in 0..build_size {
+        let key = loop {
+            let key = rng.random();
+            if build_set.insert(key) {
+                break key;
+            }
+        };
+        build.push(key);
+        min_key = min(min_key, key);
+        max_key = max(max_key, key);
+    }
+
     let mut probe = Vec::with_capacity(probe_size);
     let hits = (probe_size as f64 * hit_rate).round() as usize;
     probe.extend((0..hits).map(|_| build[rng.random_range(0..build_size)]));
-    probe.extend((hits..probe_size).map(|i| (i + build_size) as u64));
+    probe.extend((hits..probe_size).map(|_| {
+        loop {
+            let key = if build_size < 2 {
+                rng.random()
+            } else {
+                rng.random_range(min_key..=max_key)
+            };
+            if !build_set.contains(&key) {
+                break key;
+            }
+        }
+    }));
     probe.shuffle(&mut rng);
 
     JoinKeys { build, probe }
@@ -79,7 +116,7 @@ mod tests {
             (1000, 100, 1.0, 100),  // only hits
             (1000, 100, 0.5, 50),   // probe smaller than build
             (100, 1000, 0.1, 100),  // probe larger than build
-            (1, 10, 0.5, 5),        // the only build key is picked repeatedly
+            (1, 10, 0.5, 5),        // one build key, so misses have no range
             (1000, 1000, 0.001, 1), // lowest rate in the benchmark plan
             (1000, 16, 0.1, 2),     // 1.6 rounds up
             (1000, 14, 0.1, 1),     // 1.4 rounds down
@@ -106,11 +143,42 @@ mod tests {
     }
 
     #[test]
-    fn different_seed_gives_different_probe_keys() {
+    fn different_seed_gives_different_keys() {
         let keys1 = unique_keys(1000, 30, 0.1, 12);
         let keys2 = unique_keys(1000, 30, 0.1, 37);
 
+        assert_ne!(keys1.build, keys2.build);
         assert_ne!(keys1.probe, keys2.probe);
+    }
+
+    #[test]
+    fn build_keys_are_spread_out() {
+        // DataFusion uses a perfect hash join instead of its hash table when the build keys are
+        // dense: rows / (max - min + 1) above perfect_hash_join_min_key_density, 0.15 by default
+        let keys = unique_keys(1000, 0, 0.0, 12);
+
+        let min = *keys.build.iter().min().unwrap();
+        let max = *keys.build.iter().max().unwrap();
+        let density = keys.build.len() as f64 / ((max - min) as f64 + 1.0);
+        assert!(
+            density < 1e-6,
+            "density of build keys is {density}, min={min} max={max}"
+        );
+    }
+
+    #[test]
+    fn misses_fall_within_build_key_range() {
+        // DataFusion's dynamic filter drops probe rows outside the build keys' min and max before
+        // the join, so misses outside that range would never reach the hash table
+        let keys = unique_keys(1000, 1000, 0.0, 12);
+
+        let min = *keys.build.iter().min().unwrap();
+        let max = *keys.build.iter().max().unwrap();
+        assert_eq!(
+            keys.probe.iter().find(|&&miss| miss < min || miss > max),
+            None,
+            "left is the first miss outside the build keys' range {min}..={max}"
+        );
     }
 
     #[test]
