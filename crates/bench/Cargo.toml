@@ -3,4 +3,13 @@ name = "bench"
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
+[[bench]]
+name = "probe"
+harness = false
+
+[dev-dependencies]
+baselines.workspace = true
+criterion.workspace = true
+datagen.workspace = true
+join-table.workspace = true
+unchained.workspace = true

@@ -4,8 +4,10 @@ resolver = "3"
 
 [workspace.dependencies]
 baselines = { version = "0.1.0", path = "crates/baselines" }
+criterion = "0.8"
 datagen = { version = "0.1.0", path = "crates/datagen" }
 hash = { version = "0.1.0", path = "crates/hash" }
 hashbrown = "0.17.2"
 join-table = { version = "0.1.0", path = "crates/join-table" }
 rand = "0.10.5"
+unchained = { version = "0.1.0", path = "crates/unchained" }
