@@ -38,6 +38,7 @@ impl JoinTable for HashbrownCsrTable {
 
         let mut index = HashTable::with_capacity(keys.len());
         let mut offsets = vec![0];
+        let mut pending: Vec<(u32, u32)> = Vec::new();
 
         // index and count
         for (row, &key) in (0u32..).zip(keys) {
@@ -52,9 +53,13 @@ impl JoinTable for HashbrownCsrTable {
                         // the first row and this one; the leading 0 in offsets shifts groups by
                         // 1, so the new group's count is at the last index
                         offsets.push(2);
-                        entry.group_plus_one = offsets.len() as u32 - 1;
+                        let group_plus_one = offsets.len() as u32 - 1;
+                        entry.group_plus_one = group_plus_one;
+                        pending.push((group_plus_one, entry.first_row));
+                        pending.push((group_plus_one, row));
                     } else {
                         offsets[entry.group_plus_one as usize] += 1;
+                        pending.push((entry.group_plus_one, row));
                     }
                 })
                 .or_insert(KeyEntry {
@@ -72,17 +77,10 @@ impl JoinTable for HashbrownCsrTable {
         }
         let mut rows = vec![0u32; start as usize];
         // copy
-        for (row, &key) in (0u32..).zip(keys) {
-            let entry = index
-                .find(crc_hash(key), |entry: &KeyEntry| entry.key == key)
-                .expect("every build key was inserted");
-            if entry.group_plus_one == 0 {
-                continue;
-            }
-            let group = entry.group_plus_one as usize;
-            let position = offsets[group] as usize;
-            rows[position] = row;
-            offsets[group] += 1;
+        for (group_plus_one, row) in pending {
+            let offset = &mut offsets[group_plus_one as usize];
+            rows[*offset as usize] = row;
+            *offset += 1;
         }
 
         let groups = offsets.len() - 1;
@@ -120,9 +118,9 @@ impl JoinTable for HashbrownCsrTable {
                     build_row: entry.first_row,
                 });
             } else {
-                let group = entry.group_plus_one as usize;
-                let start = self.offsets[group - 1] as usize;
-                let end = self.offsets[group] as usize;
+                let group_plus_one = entry.group_plus_one as usize;
+                let start = self.offsets[group_plus_one - 1] as usize;
+                let end = self.offsets[group_plus_one] as usize;
                 out.extend(self.rows[start..end].iter().map(|&build_row| Match {
                     probe_row,
                     build_row,
