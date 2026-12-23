@@ -11,8 +11,11 @@ use crate::tags::{could_contain, tag};
 /// array, so a probe scans one range instead of following a chain.
 pub struct UnchainedTable {
     /// One entry per slot: the end of the slot's range in `tuples` in the upper 48 bits and the
-    /// slot's Bloom filter in the lower 16. The range starts where the previous slot's ends, or at
-    /// 0 for the first slot.
+    /// slot's Bloom filter in the lower 16. The range starts where the previous entry's ends.
+    ///
+    /// Entry 0 is a sentinel holding offset 0 and an empty filter, so slot `s` is at index `s + 1`
+    /// and its range is `directory[s]..directory[s + 1]`. The first slot needs no special case, see
+    /// the paper's `directory[-1]` in Section 3.1.
     directory: Vec<u64>,
     /// The build keys with their rows, grouped by slot.
     tuples: Vec<Tuple>,
@@ -37,20 +40,16 @@ impl JoinTable for UnchainedTable {
         );
 
         out.clear();
-        let shift = slot_shift(self.directory.len());
+        let shift = slot_shift(self.directory.len() - 1);
         for (probe_row, &key) in (0u32..).zip(keys) {
             let hash = crc_hash(key);
             let slot = slot(hash, shift);
-            let entry = self.directory[slot];
+            let entry = self.directory[slot + 1];
             if !could_contain(filter(entry), hash) {
                 continue;
             }
 
-            let start = if slot > 0 {
-                offset(self.directory[slot - 1])
-            } else {
-                0
-            };
+            let start = offset(self.directory[slot]);
             let end = offset(entry);
             for tuple in &self.tuples[start..end] {
                 if key == tuple.key {
@@ -83,14 +82,15 @@ const FILTER_BITS: u32 = u16::BITS;
 ///
 /// Each entry holds the number of keys in its slot in the upper 48 bits and the slot's Bloom
 /// filter, the OR of its keys' tags, in the lower 16 bits. Duplicate keys are counted each time.
+/// Entry 0 is the sentinel, see [`UnchainedTable::directory`], so it stays 0.
 fn count(keys: &[u64]) -> Vec<u64> {
     let slots = directory_slots(keys.len());
-    let mut result = vec![0u64; slots];
+    let mut result = vec![0u64; slots + 1];
     let shift = slot_shift(slots);
 
     for &key in keys {
         let hash = crc_hash(key);
-        let entry = &mut result[slot(hash, shift)];
+        let entry = &mut result[slot(hash, shift) + 1];
         *entry += 1 << FILTER_BITS;
         *entry |= u64::from(tag(hash));
     }
@@ -121,10 +121,10 @@ fn prefix_sum(directory: &mut [u64]) {
 /// also the start of the next slot's. The filters stay the same.
 fn copy(keys: &[u64], directory: &mut [u64]) -> Vec<Tuple> {
     let mut result = vec![Tuple { key: 0, row: 0 }; keys.len()];
-    let shift = slot_shift(directory.len());
+    let shift = slot_shift(directory.len() - 1);
 
     for (row, &key) in (0u32..).zip(keys) {
-        let entry = &mut directory[slot(crc_hash(key), shift)];
+        let entry = &mut directory[slot(crc_hash(key), shift) + 1];
         result[offset(*entry)] = Tuple { key, row };
         *entry += 1 << FILTER_BITS;
     }
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn count_of_no_keys_is_an_empty_directory() {
-        assert_eq!(count(&[]), [0, 0]);
+        assert_eq!(count(&[]), [0, 0, 0]);
     }
 
     #[test]
@@ -258,11 +258,12 @@ mod tests {
         // end is caught
         let key = 11;
         let keys = &[key; 3];
-        let mut expected = vec![(0usize, 0u16); 4];
+        // 4 slots and the sentinel
+        let mut expected = vec![(0usize, 0u16); 5];
         let hash = crc_hash(key);
         // 4 slots need 2 bits, deliberately not using slot()
         let slot = (hash >> (64 - 2)) as usize;
-        expected[slot] = (keys.len(), tag(hash));
+        expected[slot + 1] = (keys.len(), tag(hash));
 
         // unpack the entries to make a failure readable
         let actual: Vec<(usize, u16)> = count(keys)
@@ -281,7 +282,7 @@ mod tests {
         assert_eq!(
             keys.into_iter().find(|&key| {
                 let hash = crc_hash(key);
-                let entry = directory[slot(hash, shift)];
+                let entry = directory[slot(hash, shift) + 1];
                 !could_contain(filter(entry), hash)
             }),
             None,
@@ -295,9 +296,10 @@ mod tests {
         // Section 3.2 and Figure 7
         let keys: Vec<u64> = (0..681_574).collect();
         let directory = count(&keys);
-        let load = keys.len() as f64 / directory.len() as f64;
+        let slots = directory.len() - 1; // without the sentinel
+        let load = keys.len() as f64 / slots as f64;
         assert!((load - 0.65).abs() < 0.001, "load is {load}, not 65%");
-        let shift = slot_shift(directory.len());
+        let shift = slot_shift(slots);
 
         // none of these keys are in the table, so each one that passes is a false positive
         let probe_keys: Vec<u64> = (681_574..1_681_574).collect();
@@ -305,7 +307,7 @@ mod tests {
             .iter()
             .filter(|&&probe_key| {
                 let hash = crc_hash(probe_key);
-                let entry = directory[slot(hash, shift)];
+                let entry = directory[slot(hash, shift) + 1];
                 could_contain(filter(entry), hash)
             })
             .count();
@@ -339,7 +341,7 @@ mod tests {
         prefix_sum(&mut directory);
 
         assert_eq!(copy(&keys, &mut directory), []);
-        assert_eq!(directory, [0, 0]);
+        assert_eq!(directory, [0, 0, 0]);
     }
 
     #[test]
@@ -362,7 +364,8 @@ mod tests {
                 .iter()
                 .map(|&entry| (offset(entry), filter(entry)))
                 .collect::<Vec<_>>(),
-            [(0, 0), (0, 0), (0, 0), (3, tag(crc_hash(key)))]
+            // the sentinel, then 4 slots
+            [(0, 0), (0, 0), (0, 0), (0, 0), (3, tag(crc_hash(key)))]
         );
     }
 
