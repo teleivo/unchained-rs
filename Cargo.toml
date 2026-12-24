@@ -9,5 +9,12 @@ datagen = { version = "0.1.0", path = "crates/datagen" }
 hash = { version = "0.1.0", path = "crates/hash" }
 hashbrown = "0.17.2"
 join-table = { version = "0.1.0", path = "crates/join-table" }
+mimalloc = { version = "0.1.52", default-features = false }
 rand = "0.10.5"
 unchained = { version = "0.1.0", path = "crates/unchained" }
+
+# DataFusion's release profile, without its `strip = true` so perf can resolve symbols.
+# `cargo bench` inherits it.
+[profile.release]
+codegen-units = 1
+lto = true

@@ -5,6 +5,12 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use join_table::{JoinTable, Match};
 use unchained::UnchainedTable;
 
+// DataFusion's benchmarks and CLI use mimalloc. It also keeps where the tables land in memory
+// independent of what datagen freed before, which with glibc decided how much of them got huge
+// pages.
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Probe keys per `probe` call: DataFusion's default `batch_size`, the rows in a record batch.
 const BATCH_SIZE: usize = 8192;
 

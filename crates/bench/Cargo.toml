@@ -12,4 +12,5 @@ baselines.workspace = true
 criterion.workspace = true
 datagen.workspace = true
 join-table.workspace = true
+mimalloc.workspace = true
 unchained.workspace = true

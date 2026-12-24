@@ -12,6 +12,9 @@ compile_error!("hash needs SSE4.2, enable it with -C target-feature=+sse4.2");
 /// Different keys can have the same hash, so always compare the keys too. There are only 2^32
 /// distinct hashes, not 2^64: the two CRCs of a key always differ by the same constant (XOR), so
 /// the second one adds no information.
+// Without #[inline] the tables in other crates call it once per row, and the call makes them spill
+// loop state to the stack.
+#[inline]
 pub fn crc_hash(key: u64) -> u64 {
     // Arbitrary but different, the paper gives no values. SEED1 is the usual CRC32 start value,
     // SEED2 is the one used in https://github.com/TimoKersten/db-engine-paradigms.
