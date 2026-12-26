@@ -7,6 +7,10 @@ edition = "2024"
 name = "probe"
 harness = false
 
+[[bench]]
+name = "fanout"
+harness = false
+
 [dev-dependencies]
 baselines.workspace = true
 criterion.workspace = true

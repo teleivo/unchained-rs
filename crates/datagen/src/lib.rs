@@ -12,6 +12,50 @@ pub struct JoinKeys {
     pub probe: Vec<u64>,
 }
 
+/// Generates `build_size` build rows in which each of `build_size / fanout` distinct keys appears
+/// `fanout` times, and probe keys of which a `hit_rate` share is in the build keys.
+///
+/// `build_size` counts rows, not distinct keys, so the build side takes the same memory for every
+/// `fanout`. A probe hit matches `fanout` build rows. The rows of a key are spread over the build
+/// side in random order, not next to each other.
+///
+/// The keys are those of [`unique_keys`] for `build_size / fanout` build keys, so `fanout` 1 gives
+/// the same keys, with the build side in another order. The same arguments always give the same
+/// keys.
+///
+/// # Panics
+///
+/// If `fanout` is 0, `build_size` is not a multiple of `fanout`, or for the reasons
+/// [`unique_keys`] panics.
+pub fn fanout_keys(
+    build_size: usize,
+    fanout: usize,
+    probe_size: usize,
+    hit_rate: f64,
+    seed: u64,
+) -> JoinKeys {
+    assert!(fanout > 0, "fanout must be at least 1");
+    assert!(
+        build_size.is_multiple_of(fanout),
+        "build_size {build_size} must be a multiple of fanout {fanout}"
+    );
+
+    let keys = unique_keys(build_size / fanout, probe_size, hit_rate, seed);
+    let mut build: Vec<u64> = keys
+        .build
+        .into_iter()
+        .flat_map(|key| std::iter::repeat_n(key, fanout))
+        .collect();
+    // a different stream than the one unique_keys draws the keys from for the same seed
+    let mut rng = Xoshiro256PlusPlus::seed_from_u64(seed ^ 0x9E37_79B9_7F4A_7C15);
+    build.shuffle(&mut rng);
+
+    JoinKeys {
+        build,
+        probe: keys.probe,
+    }
+}
+
 /// Generates unique build keys, and probe keys of which a `hit_rate` share is in the build keys.
 ///
 /// Build keys are random and spread over the whole `u64` range, so DataFusion would hash them
@@ -74,7 +118,7 @@ pub fn unique_keys(build_size: usize, probe_size: usize, hit_rate: f64, seed: u6
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     use super::*;
 
@@ -209,5 +253,83 @@ mod tests {
     #[should_panic(expected = "hit_rate must be 0.0 when build_size is 0")]
     fn panics_when_hits_requested_from_empty_build() {
         unique_keys(0, 1000, 0.5, 12);
+    }
+
+    #[test]
+    fn fanout_repeats_every_key_fanout_times() {
+        for (build_size, fanout) in [(0, 4), (1000, 1), (1000, 4), (1000, 1000)] {
+            let keys = fanout_keys(build_size, fanout, 30, 0.0, 12);
+            assert_eq!(keys.build.len(), build_size, "fanout={fanout}");
+            let mut counts: HashMap<u64, usize> = HashMap::new();
+            for &key in &keys.build {
+                *counts.entry(key).or_default() += 1;
+            }
+            assert_eq!(
+                counts.len(),
+                build_size / fanout,
+                "distinct keys, fanout={fanout}"
+            );
+            assert_eq!(
+                counts.iter().find(|&(_key, &count)| count != fanout),
+                None,
+                "fanout={fanout}: left is the first (key, count) whose count is not the fanout"
+            );
+        }
+    }
+
+    #[test]
+    fn fanout_of_1_is_unique_keys() {
+        let fanout = fanout_keys(1000, 1, 30, 0.1, 12);
+        let unique = unique_keys(1000, 30, 0.1, 12);
+        assert_eq!(fanout.probe, unique.probe);
+
+        let mut fanout_build = fanout.build;
+        let mut unique_build = unique.build;
+        fanout_build.sort_unstable();
+        unique_build.sort_unstable();
+        assert_eq!(fanout_build, unique_build);
+    }
+
+    #[test]
+    fn fanout_probe_keys_are_those_of_unique_keys() {
+        assert_eq!(
+            fanout_keys(1000, 4, 30, 0.1, 12).probe,
+            unique_keys(250, 30, 0.1, 12).probe
+        );
+    }
+
+    #[test]
+    fn fanout_rows_of_a_key_are_not_adjacent() {
+        let keys = fanout_keys(1000, 4, 0, 0.0, 12);
+        // without the shuffle every key's rows would follow each other: 750 equal neighbors
+        let equal_neighbors = keys
+            .build
+            .windows(2)
+            .filter(|pair| pair[0] == pair[1])
+            .count();
+        assert!(
+            equal_neighbors < 50,
+            "{equal_neighbors} of 999 neighboring rows have the same key"
+        );
+    }
+
+    #[test]
+    fn fanout_same_seed_gives_same_keys() {
+        assert_eq!(
+            fanout_keys(1000, 4, 30, 0.1, 12),
+            fanout_keys(1000, 4, 30, 0.1, 12)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "fanout must be at least 1")]
+    fn fanout_panics_when_fanout_is_0() {
+        fanout_keys(1000, 0, 30, 0.1, 12);
+    }
+
+    #[test]
+    #[should_panic(expected = "build_size 1000 must be a multiple of fanout 3")]
+    fn fanout_panics_when_build_size_is_not_a_multiple_of_fanout() {
+        fanout_keys(1000, 3, 30, 0.1, 12);
     }
 }
