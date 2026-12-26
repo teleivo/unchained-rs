@@ -41,10 +41,89 @@ pub fn fanout_keys(
     );
 
     let keys = unique_keys(build_size / fanout, probe_size, hit_rate, seed);
+    let counts = vec![fanout; keys.build.len()];
+    repeat_and_shuffle(keys, &counts, seed)
+}
+
+/// Generates `build_size` build rows over `distinct_keys` keys whose counts follow Zipf's law with
+/// `exponent`, and probe keys of which a `hit_rate` share is in the build keys.
+///
+/// The key of rank `i` (1 for the most frequent) gets 1 row plus a share of the remaining rows in
+/// proportion to `i^(−exponent)`. The counts are computed, not sampled, so the hottest key's count
+/// does not depend on the seed. Exponent 0 gives every key the same
+/// count, the keys of [`fanout_keys`] when `distinct_keys` divides `build_size`.
+///
+/// As in [`fanout_keys`], `build_size` counts rows, the rows of a key are spread over the build side
+/// in random order, and the probe keys are those of [`unique_keys`] for `distinct_keys` build keys:
+/// a hit picks a distinct key uniformly, not weighted by its count, so most hits land on rare keys.
+/// The same arguments always give the same keys.
+///
+/// # Panics
+///
+/// If `exponent` is negative or not finite, `distinct_keys` is above `build_size`, or 0 while
+/// `build_size` is not, or for the reasons [`unique_keys`] panics.
+pub fn zipf_keys(
+    build_size: usize,
+    distinct_keys: usize,
+    exponent: f64,
+    probe_size: usize,
+    hit_rate: f64,
+    seed: u64,
+) -> JoinKeys {
+    assert!(
+        exponent.is_finite() && exponent >= 0.0,
+        "exponent must be finite and at least 0.0, got {exponent}"
+    );
+    assert!(
+        distinct_keys <= build_size,
+        "distinct_keys {distinct_keys} must be at most build_size {build_size}"
+    );
+    assert!(
+        distinct_keys > 0 || build_size == 0,
+        "distinct_keys must be at least 1 when build_size is not 0"
+    );
+
+    let keys = unique_keys(distinct_keys, probe_size, hit_rate, seed);
+    let counts = zipf_counts(build_size, distinct_keys, exponent);
+    repeat_and_shuffle(keys, &counts, seed)
+}
+
+/// Returns the number of rows of each of `distinct_keys` keys, in rank order, summing to
+/// `build_size`.
+///
+/// Every key gets 1 row, and the other `build_size − distinct_keys` rows are split in proportion to
+/// `i^(−exponent)` for rank `i`, rounded down. The rows lost to rounding, fewer than
+/// `distinct_keys`, go 1 each to the most frequent keys, so the counts never increase with rank.
+fn zipf_counts(build_size: usize, distinct_keys: usize, exponent: f64) -> Vec<usize> {
+    let rest = build_size - distinct_keys;
+    let weights: Vec<f64> = (1..=distinct_keys)
+        .map(|rank| (rank as f64).powf(-exponent))
+        .collect();
+    let total: f64 = weights.iter().sum();
+
+    let mut counts: Vec<usize> = weights
+        .iter()
+        .map(|weight| 1 + (rest as f64 * weight / total) as usize)
+        .collect();
+    let assigned: usize = counts.iter().sum();
+    assert!(
+        assigned <= build_size,
+        "rounding assigned {assigned} rows, more than {build_size}"
+    );
+    for count in counts.iter_mut().take(build_size - assigned) {
+        *count += 1;
+    }
+    counts
+}
+
+/// Repeats the build key `keys.build[i]` `counts[i]` times, shuffles the build side and keeps the
+/// probe side.
+fn repeat_and_shuffle(keys: JoinKeys, counts: &[usize], seed: u64) -> JoinKeys {
     let mut build: Vec<u64> = keys
         .build
         .into_iter()
-        .flat_map(|key| std::iter::repeat_n(key, fanout))
+        .zip(counts)
+        .flat_map(|(key, &count)| std::iter::repeat_n(key, count))
         .collect();
     // a different stream than the one unique_keys draws the keys from for the same seed
     let mut rng = Xoshiro256PlusPlus::seed_from_u64(seed ^ 0x9E37_79B9_7F4A_7C15);
@@ -331,5 +410,94 @@ mod tests {
     #[should_panic(expected = "build_size 1000 must be a multiple of fanout 3")]
     fn fanout_panics_when_build_size_is_not_a_multiple_of_fanout() {
         fanout_keys(1000, 3, 30, 0.1, 12);
+    }
+
+    #[test]
+    fn zipf_counts_sum_to_build_size_and_never_increase() {
+        for (build_size, distinct_keys, exponent) in [
+            (0, 0, 1.0),
+            (10, 10, 1.0),
+            (1000, 1, 1.0),
+            (100_000, 6250, 0.5),
+            (100_000, 6250, 1.0),
+            (100_000, 6250, 1.5),
+            (100_000, 7, 3.0),
+        ] {
+            let counts = zipf_counts(build_size, distinct_keys, exponent);
+            let case = format!("{build_size} rows, {distinct_keys} keys, exponent {exponent}");
+            assert_eq!(counts.len(), distinct_keys, "{case}");
+            assert_eq!(counts.iter().sum::<usize>(), build_size, "{case}");
+            assert!(counts.iter().all(|&count| count >= 1), "{case}");
+            assert_eq!(
+                counts.windows(2).position(|pair| pair[0] < pair[1]),
+                None,
+                "{case}: left is the first rank whose next key has more rows"
+            );
+        }
+    }
+
+    #[test]
+    fn zipf_counts_follow_the_formula() {
+        // 1 row each, and the other 99_000 rows in proportion to 1 / rank
+        let counts = zipf_counts(100_000, 1000, 1.0);
+        let harmonic: f64 = (1..=1000).map(|rank| 1.0 / rank as f64).sum();
+        for rank in [1, 2, 10, 100, 1000] {
+            let expected = 1.0 + 99_000.0 / (rank as f64 * harmonic);
+            let actual = counts[rank - 1] as f64;
+            assert!(
+                (actual - expected).abs() <= 1.0,
+                "rank {rank} has {actual} rows, expected about {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn zipf_of_exponent_0_is_fanout_keys() {
+        assert_eq!(
+            zipf_keys(1000, 250, 0.0, 30, 0.1, 12),
+            fanout_keys(1000, 4, 30, 0.1, 12)
+        );
+    }
+
+    #[test]
+    fn zipf_build_keys_have_their_counts() {
+        let keys = zipf_keys(10_000, 100, 1.0, 30, 0.1, 12);
+        let mut counts: HashMap<u64, usize> = HashMap::new();
+        for &key in &keys.build {
+            *counts.entry(key).or_default() += 1;
+        }
+        let distinct = unique_keys(100, 30, 0.1, 12).build;
+        assert_eq!(
+            distinct.iter().map(|key| counts[key]).collect::<Vec<_>>(),
+            zipf_counts(10_000, 100, 1.0),
+            "rows per key, in the rank order of unique_keys"
+        );
+        assert_eq!(keys.probe, unique_keys(100, 30, 0.1, 12).probe);
+    }
+
+    #[test]
+    fn zipf_same_seed_gives_same_keys() {
+        assert_eq!(
+            zipf_keys(1000, 100, 1.0, 30, 0.1, 12),
+            zipf_keys(1000, 100, 1.0, 30, 0.1, 12)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "exponent must be finite and at least 0.0, got -1")]
+    fn zipf_panics_when_exponent_negative() {
+        zipf_keys(1000, 100, -1.0, 30, 0.1, 12);
+    }
+
+    #[test]
+    #[should_panic(expected = "distinct_keys 1001 must be at most build_size 1000")]
+    fn zipf_panics_when_more_keys_than_rows() {
+        zipf_keys(1000, 1001, 1.0, 30, 0.1, 12);
+    }
+
+    #[test]
+    #[should_panic(expected = "distinct_keys must be at least 1 when build_size is not 0")]
+    fn zipf_panics_when_rows_but_no_keys() {
+        zipf_keys(1000, 0, 1.0, 30, 0.0, 12);
     }
 }

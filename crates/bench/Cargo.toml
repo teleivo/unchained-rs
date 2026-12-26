@@ -11,6 +11,10 @@ harness = false
 name = "fanout"
 harness = false
 
+[[bench]]
+name = "zipf"
+harness = false
+
 [dev-dependencies]
 baselines.workspace = true
 criterion.workspace = true
