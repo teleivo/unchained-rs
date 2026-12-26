@@ -15,6 +15,10 @@ harness = false
 name = "zipf"
 harness = false
 
+[[bench]]
+name = "hash"
+harness = false
+
 [dev-dependencies]
 baselines.workspace = true
 criterion.workspace = true

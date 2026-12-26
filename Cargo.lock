@@ -49,6 +49,7 @@ name = "baselines"
 version = "0.1.0"
 dependencies = [
  "datagen",
+ "foldhash",
  "hash",
  "hashbrown",
  "join-table",

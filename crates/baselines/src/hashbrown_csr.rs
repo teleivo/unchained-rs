@@ -1,14 +1,53 @@
+use std::hash::BuildHasher;
+use std::marker::PhantomData;
+
+use foldhash::fast::FixedState;
 use hash::crc_hash;
 use hashbrown::HashTable;
 use join_table::{JoinTable, Match};
 
+/// [`HashbrownCsr`] hashing with [`crc_hash`], the hash every table in the benches shares.
+pub type HashbrownCsrTable = HashbrownCsr<Crc>;
+
+/// [`HashbrownCsr`] hashing with foldhash as DataFusion's hash join does, to compare the designs as
+/// they would ship.
+pub type HashbrownCsrFoldhashTable = HashbrownCsr<Foldhash>;
+
+/// Hashes a build or probe key for [`HashbrownCsr`].
+pub trait KeyHash {
+    fn hash(key: u64) -> u64;
+}
+
+/// [`crc_hash`].
+pub struct Crc;
+
+impl KeyHash for Crc {
+    #[inline]
+    fn hash(key: u64) -> u64 {
+        crc_hash(key)
+    }
+}
+
+/// foldhash's fast hash with the seed of DataFusion's hash join, `HASH_JOIN_SEED` in
+/// `datafusion/physical-plan/src/joins/hash_join/exec.rs`, which hashes an integer key with
+/// `hash_one`.
+pub struct Foldhash;
+
+impl KeyHash for Foldhash {
+    #[inline]
+    fn hash(key: u64) -> u64 {
+        const STATE: FixedState = FixedState::with_seed(12210250226015887276);
+        STATE.hash_one(key)
+    }
+}
+
 /// A SwissTable of the distinct build keys, with the rows of duplicate keys stored contiguously
-/// (CSR).
+/// (CSR), hashing keys with `H`.
 ///
 /// Follows the integer-key path of DataFusion's `JoinIndexMap`, see `IntegerDirectory` and
 /// `MatchedGroups` in `datafusion/physical-plan/src/joins/join_index/`. Leaves out its batched
 /// lookup, its dense directory for narrow key ranges, other key types, nulls and memory accounting.
-pub struct HashbrownCsrTable {
+pub struct HashbrownCsr<H: KeyHash> {
     /// One entry per distinct build key.
     index: HashTable<KeyEntry>,
     /// The rows of group `g` are `rows[offsets[g]..offsets[g + 1]]`, so there is one entry more
@@ -16,9 +55,10 @@ pub struct HashbrownCsrTable {
     offsets: Vec<u32>,
     /// The rows of all keys seen more than once, grouped by key. Empty if no key repeats.
     rows: Vec<u32>,
+    hash: PhantomData<H>,
 }
 
-/// A distinct build key and where to find its rows, the element of [`HashbrownCsrTable::index`].
+/// A distinct build key and where to find its rows, the element of [`HashbrownCsr::index`].
 ///
 /// A key seen once needs no group, so a hit on it reads only this entry.
 #[derive(Debug, Clone, Copy)]
@@ -32,7 +72,7 @@ struct KeyEntry {
     group_plus_one: u32,
 }
 
-impl JoinTable for HashbrownCsrTable {
+impl<H: KeyHash> JoinTable for HashbrownCsr<H> {
     fn build(keys: &[u64]) -> Self {
         assert!(keys.len() <= u32::MAX as usize, "too many rows for u32");
 
@@ -44,9 +84,9 @@ impl JoinTable for HashbrownCsrTable {
         for (row, &key) in (0u32..).zip(keys) {
             index
                 .entry(
-                    crc_hash(key),
+                    H::hash(key),
                     |entry: &KeyEntry| entry.key == key,
-                    |&entry| crc_hash(entry.key),
+                    |&entry| H::hash(entry.key),
                 )
                 .and_modify(|entry| {
                     if entry.group_plus_one == 0 {
@@ -99,6 +139,7 @@ impl JoinTable for HashbrownCsrTable {
             index,
             offsets,
             rows,
+            hash: PhantomData,
         }
     }
 
@@ -106,7 +147,7 @@ impl JoinTable for HashbrownCsrTable {
         out.clear();
 
         for (probe_row, &probe_key) in (0u32..).zip(keys) {
-            let Some(entry) = self.index.find(crc_hash(probe_key), |entry: &KeyEntry| {
+            let Some(entry) = self.index.find(H::hash(probe_key), |entry: &KeyEntry| {
                 entry.key == probe_key
             }) else {
                 continue;
@@ -236,5 +277,14 @@ mod tests {
             &[0, u64::MAX, 0],
             &[u64::MAX, 0, 1, u64::MAX - 1],
         );
+    }
+
+    #[test]
+    fn foldhash_probe_matches_oracle() {
+        // only the hash differs, so the oracle tests above cover the rest
+        let join_keys = datagen::unique_keys(100_000, 100_000, 0.5, 26);
+        assert_matches_oracle::<HashbrownCsrFoldhashTable>(&join_keys.build, &join_keys.probe);
+        let join_keys = datagen::zipf_keys(100_000, 6250, 1.0, 100_000, 0.5, 26);
+        assert_matches_oracle::<HashbrownCsrFoldhashTable>(&join_keys.build, &join_keys.probe);
     }
 }
