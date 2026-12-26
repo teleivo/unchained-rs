@@ -68,15 +68,15 @@ impl JoinTable for UnchainedTable {
 /// Stores the key itself instead of its hash, so the probe can compare keys without looking them up
 /// elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Tuple {
-    key: u64,
+pub struct Tuple {
+    pub key: u64,
     /// Position of the key in the keys the table was built from.
-    row: u32,
+    pub row: u32,
 }
 
 /// Number of lower bits of a directory entry that hold the slot's Bloom filter. The bits above hold
 /// the count or offset.
-const FILTER_BITS: u32 = u16::BITS;
+pub const FILTER_BITS: u32 = u16::BITS;
 
 /// Counts the keys per directory slot, the first pass of the build, see Figure 10 in the paper.
 ///

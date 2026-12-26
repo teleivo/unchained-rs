@@ -6,7 +6,7 @@ use criterion::{
     criterion_main,
 };
 use join_table::{JoinTable, Match};
-use unchained::UnchainedTable;
+use unchained::{UnchainedNoTagsTable, UnchainedTable};
 
 // DataFusion's benchmarks and CLI use mimalloc. It also keeps where the tables land in memory
 // independent of what datagen freed before, which with glibc decided how much of them got huge
@@ -39,6 +39,7 @@ fn probe(c: &mut Criterion) {
             let keys = datagen::unique_keys(size, PROBE_SIZE, hit_rate, SEED);
             let mut out: Vec<Match> = Vec::new();
             let unchained = UnchainedTable::build(&keys.build);
+            let unchained_no_tags = UnchainedNoTagsTable::build(&keys.build);
             let hashbrown = HashbrownCsrTable::build(&keys.build);
 
             group.bench_with_input(BenchmarkId::new("unchained", size), &keys, |b, keys| {
@@ -49,6 +50,18 @@ fn probe(c: &mut Criterion) {
                     }
                 })
             });
+            group.bench_with_input(
+                BenchmarkId::new("unchained-no-tags", size),
+                &keys,
+                |b, keys| {
+                    b.iter(|| {
+                        for chunk in keys.probe.chunks(BATCH_SIZE) {
+                            unchained_no_tags.probe(black_box(chunk), &mut out);
+                            black_box(&out);
+                        }
+                    })
+                },
+            );
             group.bench_with_input(BenchmarkId::new("hashbrown", size), &keys, |b, keys| {
                 b.iter(|| {
                     for chunk in keys.probe.chunks(BATCH_SIZE) {
