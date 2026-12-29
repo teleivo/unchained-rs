@@ -1,0 +1,121 @@
+diff --git a/datafusion/physical-plan/src/joins/join_index/directory.rs b/datafusion/physical-plan/src/joins/join_index/directory.rs
+index c569bfc78..a649df8aa 100644
+--- a/datafusion/physical-plan/src/joins/join_index/directory.rs
++++ b/datafusion/physical-plan/src/joins/join_index/directory.rs
+@@ -32,6 +32,24 @@ use dense::DenseIntegerDirectory;
+ use general::GeneralDirectory;
+ use integer::{IntegerDirectory, integer_hasher};
+ 
++/// Returns the capacity to allocate a hash table with for `num_rows` build rows.
++///
++/// Hashbrown rounds the number of buckets up to a power of two, so allocating for
++/// `num_rows` fills between 44% and 87.5% of them when the keys are unique. A lookup
++/// that misses stops at the first group of control bytes with an empty bucket. Close
++/// to full, many groups have none, and misses get several times slower. This doubles
++/// the buckets if more than 75% of them would be full.
++fn hash_table_capacity(num_rows: usize) -> usize {
++    let buckets = (num_rows.saturating_mul(8) / 7)
++        .checked_next_power_of_two()
++        .unwrap_or(usize::MAX);
++    if num_rows.saturating_mul(4) > buckets.saturating_mul(3) {
++        num_rows.saturating_mul(2)
++    } else {
++        num_rows
++    }
++}
++
+ /// See [`JoinHashIndex`] for the design overview.
+ struct Probe<'a> {
+     build_keys: &'a [ArrayRef],
+@@ -362,3 +380,34 @@ impl<T: RowId> JoinHashIndex<T> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use hashbrown::HashTable;
++
++    use super::*;
++
++    #[test]
++    fn hash_table_capacity_bounds_load_factor() {
++        for num_rows in (0..5_000).chain([98_304, 98_305, 100_000, 114_688, 114_689]) {
++            let capacity = hash_table_capacity(num_rows);
++            assert!(capacity == num_rows || capacity == 2 * num_rows);
++
++            let buckets = HashTable::<()>::with_capacity(capacity).num_buckets();
++            assert!(
++                num_rows * 4 <= buckets * 3,
++                "{num_rows} rows fill more than 75% of {buckets} buckets"
++            );
++        }
++    }
++
++    #[test]
++    fn hash_table_capacity_keeps_buckets_at_low_load() {
++        // 75% of 131,072 buckets is 98,304 rows
++        let buckets = |num_rows| {
++            HashTable::<()>::with_capacity(hash_table_capacity(num_rows)).num_buckets()
++        };
++        assert_eq!(buckets(98_304), 131_072);
++        assert_eq!(buckets(98_305), 262_144);
++    }
++}
+diff --git a/datafusion/physical-plan/src/joins/join_index/directory/general.rs b/datafusion/physical-plan/src/joins/join_index/directory/general.rs
+index ae1913adb..7595c03dd 100644
+--- a/datafusion/physical-plan/src/joins/join_index/directory/general.rs
++++ b/datafusion/physical-plan/src/joins/join_index/directory/general.rs
+@@ -27,7 +27,7 @@ use super::super::keys::{
+ use super::super::matches::{
+     HandleBuilder, LookupResult, MatchHandle, MatchedGroups, MatchedGroupsBuilder, RowId,
+ };
+-use super::Probe;
++use super::{Probe, hash_table_capacity};
+ use crate::joins::utils::{JoinKeyComparator, matchable_join_keys};
+ 
+ /// One directory entry per equal join key(s).
+@@ -84,11 +84,12 @@ impl<T: RowId> GeneralDirectory<T> {
+         reservation: &MemoryReservation,
+         groups: &mut MatchedGroupsBuilder<T>,
+     ) -> Result<Self> {
++        let capacity = hash_table_capacity(keys[0].len());
+         reservation.try_grow(estimate_memory_size::<KeyEntry<T>>(
+-            keys[0].len(),
++            capacity,
+             size_of::<HashTable<KeyEntry<T>>>(),
+         )?)?;
+-        let mut table: HashTable<KeyEntry<T>> = HashTable::with_capacity(keys[0].len());
++        let mut table: HashTable<KeyEntry<T>> = HashTable::with_capacity(capacity);
+         // NULL != NULL rows are excluded before comparison. Using NULL
+         // equality here avoids rebuilding dictionary logical-null masks;
+         // it does not change equality of nested children.
+diff --git a/datafusion/physical-plan/src/joins/join_index/directory/integer.rs b/datafusion/physical-plan/src/joins/join_index/directory/integer.rs
+index 3cd03b0c8..95805e947 100644
+--- a/datafusion/physical-plan/src/joins/join_index/directory/integer.rs
++++ b/datafusion/physical-plan/src/joins/join_index/directory/integer.rs
+@@ -21,7 +21,7 @@ use super::super::keys::{LookupScratch, for_each_hash_chunk, hash_probe_keys};
+ use super::super::matches::{
+     LookupResult, MatchHandle, MatchHandles, MatchedGroups, MatchedGroupsBuilder, RowId,
+ };
+-use super::Probe;
++use super::{Probe, hash_table_capacity};
+ 
+ /// Stores the exact integer join key in place of the general directory's cached
+ /// hash, avoiding an indirection into the build arrays on the lookup hot path.
+@@ -112,12 +112,13 @@ impl<T: RowId> IntegerDirectory<T> {
+         reservation: &MemoryReservation,
+         groups: &mut MatchedGroupsBuilder<T>,
+     ) -> Result<Self> {
++        let capacity = hash_table_capacity(key_array.len());
+         reservation.try_grow(estimate_memory_size::<IntegerKeyEntry<T>>(
+-            key_array.len(),
++            capacity,
+             size_of::<HashTable<IntegerKeyEntry<T>>>(),
+         )?)?;
+         let mut directory = Self {
+-            table: HashTable::with_capacity(key_array.len()),
++            table: HashTable::with_capacity(capacity),
+             null: None,
+             hash_key,
+             build_unique: true,

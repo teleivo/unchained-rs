@@ -57,6 +57,8 @@ join built to hit the worst case (114K build rows, 10% hits) went from 256 to 99
 joins got up to 16% slower. A version with a 60% limit made no overall difference on the 113 IMDb
 queries.
 
+The numbers behind these findings are in [results](results).
+
 ### Limits
 
 * All numbers are from one laptop (Intel i7-10750H, 12 MB L3 cache, turbo off), with `u64` keys and
@@ -67,7 +69,7 @@ queries.
 * The baseline leaves out DataFusion's path for dense integer keys, which skips hashing.
 * The baseline finishes one key before starting the next. DataFusion hashes a whole batch, then
   looks up every key, then copies the rows. With both tables working like that, unchained was 1.25×
-  faster than hashbrown with twice the capacity in one of four quick checks.
+  faster than hashbrown with twice the capacity in one of four [quick checks](results).
 
 For whole queries, see Maxim Rusanov's [study of contiguous hash
 joins](https://github.com/rusanoph/unchained-hash-join-research) in DuckDB and DataFusion.
