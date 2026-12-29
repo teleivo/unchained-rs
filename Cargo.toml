@@ -2,6 +2,9 @@
 members = ["crates/baselines", "crates/bench", "crates/datagen", "crates/hash", "crates/join-table","crates/unchained"]
 resolver = "3"
 
+[workspace.package]
+license = "MIT OR Apache-2.0"
+
 [workspace.dependencies]
 baselines = { version = "0.1.0", path = "crates/baselines" }
 criterion = "0.8"
