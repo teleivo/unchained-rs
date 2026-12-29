@@ -13,6 +13,10 @@ pub type HashbrownCsrTable = HashbrownCsr<Crc>;
 /// they would ship.
 pub type HashbrownCsrFoldhashTable = HashbrownCsr<Foldhash>;
 
+/// [`HashbrownCsrTable`] with room for twice the build rows, so half the load factor for twice the
+/// memory of the index.
+pub type HashbrownCsrHalfLoadTable = HashbrownCsr<Crc, 2>;
+
 /// Hashes a build or probe key for [`HashbrownCsr`].
 pub trait KeyHash {
     fn hash(key: u64) -> u64;
@@ -44,10 +48,14 @@ impl KeyHash for Foldhash {
 /// A SwissTable of the distinct build keys, with the rows of duplicate keys stored contiguously
 /// (CSR), hashing keys with `H`.
 ///
+/// The index is allocated for `CAPACITY_FACTOR` times the build rows. DataFusion uses 1, which
+/// gives a load factor of 44% to 87.5% for unique keys, as hashbrown rounds the number of buckets up
+/// to a power of two.
+///
 /// Follows the integer-key path of DataFusion's `JoinIndexMap`, see `IntegerDirectory` and
 /// `MatchedGroups` in `datafusion/physical-plan/src/joins/join_index/`. Leaves out its batched
 /// lookup, its dense directory for narrow key ranges, other key types, nulls and memory accounting.
-pub struct HashbrownCsr<H: KeyHash> {
+pub struct HashbrownCsr<H: KeyHash, const CAPACITY_FACTOR: usize = 1> {
     /// One entry per distinct build key.
     index: HashTable<KeyEntry>,
     /// The rows of group `g` are `rows[offsets[g]..offsets[g + 1]]`, so there is one entry more
@@ -72,11 +80,11 @@ struct KeyEntry {
     group_plus_one: u32,
 }
 
-impl<H: KeyHash> JoinTable for HashbrownCsr<H> {
+impl<H: KeyHash, const CAPACITY_FACTOR: usize> JoinTable for HashbrownCsr<H, CAPACITY_FACTOR> {
     fn build(keys: &[u64]) -> Self {
         assert!(keys.len() <= u32::MAX as usize, "too many rows for u32");
 
-        let mut index = HashTable::with_capacity(keys.len());
+        let mut index = HashTable::with_capacity(CAPACITY_FACTOR * keys.len());
         let mut offsets = vec![0];
         let mut pending: Vec<(u32, u32)> = Vec::new();
 
@@ -286,5 +294,23 @@ mod tests {
         assert_matches_oracle::<HashbrownCsrFoldhashTable>(&join_keys.build, &join_keys.probe);
         let join_keys = datagen::zipf_keys(100_000, 6250, 1.0, 100_000, 0.5, 26);
         assert_matches_oracle::<HashbrownCsrFoldhashTable>(&join_keys.build, &join_keys.probe);
+    }
+
+    #[test]
+    fn half_load_probe_matches_oracle() {
+        // only the capacity differs, so the oracle tests above cover the rest
+        let join_keys = datagen::unique_keys(100_000, 100_000, 0.5, 26);
+        assert_matches_oracle::<HashbrownCsrHalfLoadTable>(&join_keys.build, &join_keys.probe);
+        let join_keys = datagen::zipf_keys(100_000, 6250, 1.0, 100_000, 0.5, 26);
+        assert_matches_oracle::<HashbrownCsrHalfLoadTable>(&join_keys.build, &join_keys.probe);
+    }
+
+    #[test]
+    fn half_load_table_has_twice_the_buckets() {
+        let keys = datagen::unique_keys(100_000, 0, 0.0, 26).build;
+        let table = HashbrownCsrTable::build(&keys);
+        let half_load = HashbrownCsrHalfLoadTable::build(&keys);
+        assert_eq!(table.index.num_buckets(), 131_072);
+        assert_eq!(half_load.index.num_buckets(), 262_144);
     }
 }
